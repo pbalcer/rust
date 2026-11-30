@@ -247,7 +247,7 @@ impl<'ll, CX: Borrow<SCx<'ll>>> BaseTypeCodegenMethods for GenericCx<'ll, CX> {
     }
 
     fn type_ptr(&self) -> Type<'ll> {
-        llvm_type_ptr(self.llcx())
+        llvm_type_ptr_in_address_space(self.llcx(), (**self).borrow().default_address_space)
     }
 
     fn type_ptr_ext(&self, address_space: AddressSpace) -> Type<'ll> {

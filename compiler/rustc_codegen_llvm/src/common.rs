@@ -429,7 +429,8 @@ impl<'ll, 'tcx> ConstCodegenMethods for CodegenCx<'ll, 'tcx> {
                 if !matches!(layout.primitive(), Pointer(_)) {
                     unsafe { llvm::LLVMConstPtrToInt(llval, llty) }
                 } else {
-                    self.const_bitcast(llval, llty)
+                    // e.g. a function (program address space) used as a data pointer.
+                    self.const_pointercast(llval, llty)
                 }
             }
         }

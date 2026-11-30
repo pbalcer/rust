@@ -126,7 +126,7 @@ macro_rules! offload {
     (@value (SOME $val:expr)) => { $val };
     (@value ($val:expr)) => { $val };
 
-    // if `device` is omitted (`NONE), we use the OpenMP default device (`-1`)
+    // if `device` is omitted (`NONE`), we use the default device (`-1`), which is device 0
     (@device NONE) => { -1 };
     (@device (SOME $val:expr)) => { {
         const { $crate::assert!($val >= 0, "offload device must be non-negative; omit `device` to use the default device") };

@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, clap::ValueEnum)]
 pub enum Target {
     Nvptx64NvidiaCuda,
+    Spirv64UnknownUnknown,
 }
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
@@ -14,6 +15,7 @@ impl std::str::FromStr for Target {
     fn from_str(s: &str) -> Result<Target, UnsupportedTarget> {
         match s {
             "nvptx64-nvidia-cuda" => Ok(Target::Nvptx64NvidiaCuda),
+            "spirv64-unknown-unknown" => Ok(Target::Spirv64UnknownUnknown),
             _ => Err(UnsupportedTarget),
         }
     }
@@ -23,6 +25,7 @@ impl std::fmt::Display for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Target::Nvptx64NvidiaCuda => f.write_str("nvptx64-nvidia-cuda"),
+            Target::Spirv64UnknownUnknown => f.write_str("spirv64-unknown-unknown"),
         }
     }
 }

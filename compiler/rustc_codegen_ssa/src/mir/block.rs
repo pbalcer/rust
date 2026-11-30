@@ -725,8 +725,7 @@ impl<'a, 'tcx, Bx: BuilderMethods<'a, 'tcx>> FunctionCx<'a, 'tcx, Bx> {
         // generated for no-op drops.
         if maybe_null {
             let is_not_null = bx.append_sibling_block("is_not_null");
-            let llty = bx.fn_ptr_backend_type(fn_abi);
-            let null = bx.const_null(llty);
+            let null = bx.const_null(bx.val_ty(drop_fn));
             let non_null =
                 bx.icmp(base::bin_op_to_icmp_predicate(mir::BinOp::Ne, false), drop_fn, null);
             bx.cond_br(non_null, is_not_null, helper.llbb_with_cleanup(self, target));

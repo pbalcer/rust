@@ -777,11 +777,19 @@ impl TargetDataLayout {
             return self.default_address_space_pointer_spec.pointer_size;
         }
 
-        if let Some(e) = self.address_space_info.iter().find(|(a, _)| a == &c) {
-            e.1.pointer_size
-        } else {
-            panic!("Use of unknown address space {c:?}");
-        }
+        self.undeclared_or(c).pointer_size
+    }
+
+    /// Pointer info of a non-default address space `c`. Like LLVM, address spaces the data layout
+    /// doesn't mention use the spec of address space 0, which defaults to 64-bit pointers.
+    fn undeclared_or(&self, c: AddressSpace) -> PointerSpec {
+        let find = |c| self.address_space_info.iter().find(|(a, _)| *a == c).map(|e| e.1.clone());
+        find(c).or_else(|| find(AddressSpace::ZERO)).unwrap_or(PointerSpec {
+            pointer_size: Size::from_bits(64),
+            pointer_align: Align::from_bits(64).unwrap(),
+            pointer_offset: Size::from_bits(64),
+            _is_fat: false,
+        })
     }
 
     /// Get the pointer index in the default data address space.
@@ -797,11 +805,7 @@ impl TargetDataLayout {
             return self.default_address_space_pointer_spec.pointer_offset;
         }
 
-        if let Some(e) = self.address_space_info.iter().find(|(a, _)| a == &c) {
-            e.1.pointer_offset
-        } else {
-            panic!("Use of unknown address space {c:?}");
-        }
+        self.undeclared_or(c).pointer_offset
     }
 
     /// Get the pointer alignment in the default data address space.
@@ -815,10 +819,8 @@ impl TargetDataLayout {
     pub fn pointer_align_in(&self, c: AddressSpace) -> Align {
         if c == self.default_address_space {
             self.default_address_space_pointer_spec.pointer_align
-        } else if let Some(e) = self.address_space_info.iter().find(|(a, _)| a == &c) {
-            e.1.pointer_align
         } else {
-            panic!("Use of unknown address space {c:?}");
+            self.undeclared_or(c).pointer_align
         }
     }
 }

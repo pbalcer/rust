@@ -29,6 +29,7 @@ mod riscv;
 mod s390x;
 mod sparc;
 mod sparc64;
+mod spirv;
 mod wasm;
 mod x86;
 mod x86_64;
@@ -822,9 +823,14 @@ impl<'a, Ty> FnAbi<'a, Ty> {
             Arch::RiscV32 | Arch::RiscV64 => compute_abi::<riscv::RiscvCallConv, _, _>(cx, self),
             Arch::Wasm32 | Arch::Wasm64 => compute_abi::<wasm::WasmCallConv, _, _>(cx, self),
             Arch::Bpf => compute_abi::<bpf::BpfCallConv, _, _>(cx, self),
-            arch @ (Arch::SpirV | Arch::Other(_)) => {
-                panic!("no lowering implemented for {arch}")
+            Arch::SpirV => {
+                if self.conv == CanonAbi::GpuKernel {
+                    compute_abi::<spirv::SpirvKernelCallConv, _, _>(cx, self)
+                } else {
+                    compute_abi::<spirv::SpirvCallConv, _, _>(cx, self)
+                }
             }
+            arch @ Arch::Other(_) => panic!("no lowering implemented for {arch}"),
         }
     }
 

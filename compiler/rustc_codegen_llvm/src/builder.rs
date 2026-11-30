@@ -1827,7 +1827,16 @@ impl<'a, 'll, CX: Borrow<SCx<'ll>>> GenericBuilder<'a, 'll, CX> {
                             Expected {:?} for param {}, got {:?}; injecting bitcast",
                         llfn, expected_ty, i, actual_ty
                     );
-                    self.bitcast(actual_val, expected_ty)
+                    // Pointers may differ in address space (e.g. Generic vs. private on SPIR-V).
+                    if self.cx.type_kind(expected_ty) == TypeKind::Pointer
+                        && self.cx.type_kind(actual_ty) == TypeKind::Pointer
+                    {
+                        unsafe {
+                            llvm::LLVMBuildPointerCast(self.llbuilder(), actual_val, expected_ty, UNNAMED)
+                        }
+                    } else {
+                        self.bitcast(actual_val, expected_ty)
+                    }
                 } else {
                     actual_val
                 }

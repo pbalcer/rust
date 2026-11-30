@@ -464,6 +464,8 @@ fn update_target_reliable_float_cfg(target: &Target, cfg: &mut TargetConfig) {
         // Selection bug <https://github.com/llvm/llvm-project/issues/95471>. This issue is closed
         // but basic math still does not work.
         (Arch::Nvptx64, _) => false,
+        // No f128 lowering in the SPIR-V backend.
+        (Arch::SpirV, _) => false,
         // ABI/LLVM bugs:
         // - with +vsx <https://github.com/llvm/llvm-project/pull/216613>
         // - without +vsx <https://github.com/rust-lang/rust/issues/125109>

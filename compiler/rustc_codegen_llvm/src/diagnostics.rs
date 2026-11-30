@@ -83,13 +83,13 @@ pub(crate) struct OffloadWithoutFatLTO;
 
 #[derive(Diagnostic)]
 #[diag(
-    "using the `-Z offload=Host=/absolute/path/to/<crate>.ptx` or `<crate>.elf` flag requires an absolute path"
+    "using the `-Z offload=Host=/absolute/path/to/<crate>.ptx` or `<crate>.elf` or `<crate>.spv` flag requires an absolute path"
 )]
 pub(crate) struct OffloadWithoutAbsPath;
 
 #[derive(Diagnostic)]
 #[diag(
-    "using the `-Z offload=Host=/absolute/path/to/<crate>.ptx` or `<crate>.elf` flag must point to a .ptx or .elf file produced by the device compilation"
+    "using the `-Z offload=Host=/absolute/path/to/<crate>.ptx` or `<crate>.elf` or `<crate>.spv` flag must point to a .ptx, .elf or .spv file produced by the device compilation"
 )]
 pub(crate) struct OffloadWrongFileName;
 

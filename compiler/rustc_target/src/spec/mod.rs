@@ -1594,6 +1594,7 @@ supported_targets! {
     ("aarch64-unknown-uefi", aarch64_unknown_uefi),
 
     ("nvptx64-nvidia-cuda", nvptx64_nvidia_cuda),
+    ("spirv64-unknown-unknown", spirv64_unknown_unknown),
 
     ("amdgcn-amd-amdhsa", amdgcn_amd_amdhsa),
 

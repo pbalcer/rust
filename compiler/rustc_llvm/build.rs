@@ -24,6 +24,7 @@ const OPTIONAL_COMPONENTS: &[&str] = &[
     "msp430",
     "sparc",
     "nvptx",
+    "spirv",
     "hexagon",
     "riscv",
     "xtensa",

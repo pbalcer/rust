@@ -151,7 +151,9 @@ impl AbiMap {
 
             /* gpu */
             (ExternAbi::PtxKernel, ArchKind::Nvptx) => CanonAbi::GpuKernel,
-            (ExternAbi::GpuKernel, ArchKind::Amdgpu | ArchKind::Nvptx) => CanonAbi::GpuKernel,
+            (ExternAbi::GpuKernel, ArchKind::Amdgpu | ArchKind::Nvptx | ArchKind::Spirv) => {
+                CanonAbi::GpuKernel
+            }
             (ExternAbi::PtxKernel | ExternAbi::GpuKernel, _) => return AbiMapping::Invalid,
 
             /* x86 */

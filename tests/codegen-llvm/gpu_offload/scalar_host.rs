@@ -12,16 +12,19 @@
 
 // CHECK: define{{( dso_local)?}} void @main()
 // CHECK-NOT: define
-// CHECK: %addr = alloca [8 x i8], align 8
 // CHECK: store float 4.200000e+01, ptr [[TMP:%[^,]+]], align 4
 // CHECK: [[VAL:%[0-9]+]] = load i32, ptr [[TMP]], align 4
-// CHECK: [[VAL_I64:%[0-9]+]] = zext i32 [[VAL]] to i64
-// CHECK: store i64 [[VAL_I64]], ptr %addr, align 8
-// CHECK: [[REG_GEP1:%[^,]+]] = getelementptr inbounds nuw i8, ptr %.offload_baseptrs, i64 8
-// CHECK-NEXT: store i64 [[VAL_I64]], ptr [[REG_GEP1]], align 8
-// CHECK-NEXT: [[REG_GEP2:%[^,]+]] = getelementptr inbounds nuw i8, ptr %.offload_ptrs, i64 8
-// CHECK-NEXT: store ptr %addr, ptr [[REG_GEP2]], align 8
-// CHECK-NEXT: call void @__tgt_target_data_begin_mapper
+// The pointer argument goes in slot 0, the scalar is widened to i64 and goes in slot 1.
+// CHECK: store ptr %.offload_args, ptr %.offload_arg_ptrs, align 8
+// CHECK: [[SLOT1:%[0-9]+]] = getelementptr inbounds nuw i8, ptr %.offload_args, i64 8
+// CHECK-NEXT: [[PTR1:%[0-9]+]] = getelementptr inbounds nuw i8, ptr %.offload_arg_ptrs, i64 8
+// CHECK-NEXT: store ptr [[SLOT1]], ptr [[PTR1]], align 8
+// CHECK-NEXT: [[SIZE1:%[0-9]+]] = getelementptr inbounds nuw i8, ptr %.offload_arg_sizes, i64 8
+// CHECK-NEXT: store i64 8, ptr [[SIZE1]], align 8
+// CHECK-NEXT: [[VAL_I64:%[0-9]+]] = zext i32 [[VAL]] to i64
+// CHECK-NEXT: store i64 [[VAL_I64]], ptr [[SLOT1]], align 8
+// CHECK: call ptr @olLaunchKernel({{.*}}, i64 2, ptr nonnull %.offload_arg_ptrs, ptr nonnull %.offload_arg_sizes)
+
 
 #[unsafe(no_mangle)]
 fn main() {

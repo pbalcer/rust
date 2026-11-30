@@ -6,6 +6,7 @@ use crate::Optimization;
 
 #[derive(Debug)]
 pub struct Session {
+    target: crate::Target,
     cpu: Option<String>,
     feature: Option<String>,
     symbols: Vec<String>,
@@ -34,6 +35,7 @@ impl Session {
         tracing::debug!(%target, ?cpu, ?feature, ?out_path, "new session created");
 
         Session {
+            target,
             cpu,
             feature,
             symbols: Vec::new(),
@@ -137,6 +139,11 @@ impl Session {
 
         if let Some(mattr) = &self.feature {
             lcc_command.arg(&format!("--mattr={}", mattr));
+        }
+
+        // The SPIR-V backend's assembly output is for humans; drivers consume the binary form.
+        if self.target == crate::Target::Spirv64UnknownUnknown {
+            lcc_command.arg("--filetype=obj");
         }
 
         let lcc_output = lcc_command

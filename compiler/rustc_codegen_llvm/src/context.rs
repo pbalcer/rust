@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use std::str;
 
-use rustc_abi::{HasDataLayout, Size, TargetDataLayout, VariantIdx};
+use rustc_abi::{AddressSpace, HasDataLayout, Size, TargetDataLayout, VariantIdx};
 use rustc_codegen_ssa::base::{wants_msvc_seh, wants_wasm_eh};
 use rustc_codegen_ssa::diagnostics as ssa_errors;
 use rustc_codegen_ssa::traits::*;
@@ -49,6 +49,8 @@ pub(crate) struct SCx<'ll> {
     pub llmod: llvm::Module<'ll>,
     pub llcx: llvm::Context<'ll>,
     pub isize_ty: Type<'ll>,
+    /// Address space of `type_ptr()`, see `TargetOptions::default_address_space`.
+    pub default_address_space: AddressSpace,
 }
 
 impl<'ll> Borrow<SCx<'ll>> for FullCx<'ll, '_> {
@@ -201,7 +203,7 @@ pub(crate) unsafe fn create_module<'ll>(
 
 fn init_module<'ll, 'tcx>(tcx: TyCtxt<'tcx>, llcx: llvm::Context<'ll>, llmod: llvm::Module<'ll>) {
     let sess = tcx.sess;
-    let cx = SimpleCx::new(llmod, llcx, tcx.data_layout.pointer_size());
+    let cx = SimpleCx::new(llmod, llcx, tcx.data_layout.pointer_size(), tcx.data_layout.default_address_space);
 
     let mut target_data_layout = sess.target.data_layout.to_string();
     let llvm_version = llvm_util::get_version();
@@ -216,7 +218,7 @@ fn init_module<'ll, 'tcx>(tcx: TyCtxt<'tcx>, llcx: llvm::Context<'ll>, llmod: ll
         if sess.target.arch == Arch::AmdGpu {
             // LLVM 24 updated the amdgpu layout: http://github.com/llvm/llvm-project/pull/209746 Add BARRIER address space
             target_data_layout = target_data_layout
-                .replace("-p10:32:32-p11:32:32-p12:32:32-p13:32:32-p14:32:32-p15:32:32", "");
+                .replace("-p10:32:32-p11:32:32-p13:32:32-p14:32:32-p15:32:32", "");
         }
         if sess.target.arch == Arch::PowerPC64
             && matches!(sess.target.os, Os::FreeBsd | Os::OpenBsd)
@@ -721,7 +723,7 @@ impl<'ll, 'tcx> CodegenCx<'ll, 'tcx> {
             FullCx {
                 tcx,
                 bitcode_needed,
-                scx: SimpleCx::new(llmod, llcx, tcx.data_layout.pointer_size()),
+                scx: SimpleCx::new(llmod, llcx, tcx.data_layout.pointer_size(), tcx.data_layout.default_address_space),
                 use_dll_storage_attrs,
                 tls_model,
                 codegen_unit,
@@ -906,9 +908,10 @@ impl<'ll> SimpleCx<'ll> {
         llmod: llvm::Module<'ll>,
         llcx: llvm::Context<'ll>,
         pointer_size: Size,
+        default_address_space: AddressSpace,
     ) -> Self {
         let isize_ty = llvm::LLVMIntTypeInContext(llcx, pointer_size.bits() as c_uint);
-        Self(SCx { llmod, llcx, isize_ty }, PhantomData)
+        Self(SCx { llmod, llcx, isize_ty, default_address_space }, PhantomData)
     }
 }
 
@@ -927,14 +930,6 @@ impl<'ll, CX: Borrow<SCx<'ll>>> GenericCx<'ll, CX> {
 
     pub(crate) fn get_const_i32(&self, n: u64) -> Value<'ll> {
         self.get_const_int(self.type_i32(), n)
-    }
-
-    pub(crate) fn get_const_i16(&self, n: u64) -> Value<'ll> {
-        self.get_const_int(self.type_i16(), n)
-    }
-
-    pub(crate) fn get_const_i8(&self, n: u64) -> Value<'ll> {
-        self.get_const_int(self.type_i8(), n)
     }
 
     pub(crate) fn get_md_kind_id(&self, name: &str) -> llvm::MetadataKindId {

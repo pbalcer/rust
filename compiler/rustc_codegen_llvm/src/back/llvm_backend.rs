@@ -65,7 +65,7 @@ impl ExtraBackendMethods for LlvmCodegenBackend {
     ) -> ModuleLlvm {
         let module_llvm = ModuleLlvm::new_metadata(tcx, module_name);
         module_llvm.with_module_refs(|ModuleRefs { llcx, llmod, .. }| {
-            let cx = SimpleCx::new(llmod, llcx, tcx.data_layout.pointer_size());
+            let cx = SimpleCx::new(llmod, llcx, tcx.data_layout.pointer_size(), tcx.data_layout.default_address_space);
             unsafe { allocator::codegen(tcx, cx, module_name, methods) };
         });
         module_llvm

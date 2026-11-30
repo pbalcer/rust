@@ -39,7 +39,7 @@ use crate::diagnostics::{
     UnsupportedCompression, WithLlvmError, WriteBytecode,
 };
 use crate::llvm::diagnostic::OptimizationDiagnosticKind::*;
-use crate::llvm::{self, DiagnosticInfo, TpdeWrapper, TypeKind};
+use crate::llvm::{self, DiagnosticInfo, TpdeWrapper, Type, TypeKind, Value};
 use crate::type_::llvm_type_ptr;
 use crate::{LlvmCodegenBackend, ModuleLlvm, attributes, base, common, llvm_util};
 
@@ -659,7 +659,8 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
         None
     };
 
-    // Wraps `old_fn` into a new kernel that takes the implicit `dyn_ptr` as its first argument.
+    // Wraps `old_fn` into a new kernel that takes every scalar argument as an `i64`, so that the
+    // host can pass all kernel arguments as 8-byte values to `olLaunchKernel`.
     // Returns the new function, or `None` if nothing was wrapped
     fn handle_offload<'ll>(
         cx: &SimpleCx<'ll>,
@@ -672,19 +673,31 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
             return None;
         }
 
-        // Create the new parameter list, with ptr as the first argument
-        let mut new_param_types = Vec::with_capacity(old_param_count + 1);
-        new_param_types.push(cx.type_ptr());
-
-        // This relies on undocumented LLVM knowledge that scalars must be passed as i64
+        // The host passes every argument as an 8-byte value, see
+        // `gpu_offload::gen_call_handling`. Scalars are widened to i64, and arrays of scalars
+        // (e.g. a `&[T]` on nvptx, which is passed as `[2 x i64]`) are split into one i64 per
+        // element, matching the host's (ptr, len) decomposition.
+        fn is_scalar(kind: TypeKind) -> bool {
+            matches!(kind, TypeKind::Half | TypeKind::Float | TypeKind::Double | TypeKind::Integer)
+        }
+        // Returns (element type, length) if `ty` is an array of scalars of at most 64 bits.
+        let split_array = |ty: Type<'ll>| -> Option<(Type<'ll>, u64)> {
+            if cx.type_kind(ty) != TypeKind::Array {
+                return None;
+            }
+            let elem = unsafe { llvm::LLVMGetElementType(ty) };
+            (is_scalar(cx.type_kind(elem)) && scalar_width(cx, elem) <= 64)
+                .then(|| (elem, unsafe { llvm::LLVMGetArrayLength2(ty) }))
+        };
+        let mut new_param_types = Vec::with_capacity(old_param_count);
         for &old_ty in &old_param_types {
-            let new_ty = match cx.type_kind(old_ty) {
-                TypeKind::Half | TypeKind::Float | TypeKind::Double | TypeKind::Integer => {
-                    cx.type_i64()
-                }
-                _ => old_ty,
-            };
-            new_param_types.push(new_ty);
+            if is_scalar(cx.type_kind(old_ty)) {
+                new_param_types.push(cx.type_i64());
+            } else if let Some((_, len)) = split_array(old_ty) {
+                new_param_types.extend((0..len).map(|_| cx.type_i64()));
+            } else {
+                new_param_types.push(old_ty);
+            }
         }
 
         // Create the new function type
@@ -695,25 +708,37 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
         let old_fn_name = String::from_utf8(llvm::get_value_name(old_fn)).unwrap();
         let new_fn_name = format!("{old_fn_name}.offload");
         let new_fn = cx.add_func(&new_fn_name, new_fn_ty);
-        let a0 = llvm::get_param(new_fn, 0);
-        llvm::set_value_name(a0, CString::new("dyn_ptr").unwrap().as_bytes());
-
         let bb = SBuilder::append_block(cx, new_fn, "entry");
         let mut builder = SBuilder::build(cx, bb);
 
         let mut old_args_rebuilt = Vec::with_capacity(old_param_types.len());
 
-        for (i, &old_ty) in old_param_types.iter().enumerate() {
-            let new_arg = llvm::get_param(new_fn, (i + 1) as u32);
-
-            let rebuilt = match cx.type_kind(old_ty) {
-                TypeKind::Half | TypeKind::Float | TypeKind::Double | TypeKind::Integer => {
-                    let num_bits = scalar_width(cx, old_ty);
-
-                    let trunc = builder.trunc(new_arg, cx.type_ix(num_bits));
-                    builder.bitcast(trunc, old_ty)
+        // Narrows an i64 parameter back to the scalar type `ty`.
+        let narrow = |builder: &mut SBuilder<'_, 'll>, arg: Value<'ll>, ty: Type<'ll>| {
+            let trunc = builder.trunc(arg, cx.type_ix(scalar_width(cx, ty)));
+            builder.bitcast(trunc, ty)
+        };
+        let mut next_param = 0u32;
+        for &old_ty in &old_param_types {
+            let rebuilt = if is_scalar(cx.type_kind(old_ty)) {
+                let arg = llvm::get_param(new_fn, next_param);
+                next_param += 1;
+                narrow(&mut builder, arg, old_ty)
+            } else if let Some((elem, len)) = split_array(old_ty) {
+                let mut agg = unsafe { llvm::LLVMGetPoison(old_ty) };
+                for j in 0..len {
+                    let arg = llvm::get_param(new_fn, next_param);
+                    next_param += 1;
+                    let elt = narrow(&mut builder, arg, elem);
+                    agg = unsafe {
+                        llvm::LLVMBuildInsertValue(builder.llbuilder(), agg, elt, j as u32, c"".as_ptr())
+                    };
                 }
-                _ => new_arg,
+                agg
+            } else {
+                let arg = llvm::get_param(new_fn, next_param);
+                next_param += 1;
+                arg
             };
 
             old_args_rebuilt.push(rebuilt);
@@ -721,8 +746,7 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
 
         builder.ret_void();
 
-        // Here we map the old arguments to the new arguments, with an offset of 1 to make sure
-        // that we don't use the newly added `%dyn_ptr`.
+        // Map the old arguments to the values rebuilt from the new arguments.
         unsafe {
             llvm::RustOffloadWrapper::get_instance().llvm_rust_offload_wrapper(
                 old_fn,
@@ -750,7 +774,7 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
     if cgcx.target_is_like_gpu
         && config.offload.iter().any(|o| matches!(o, config::Offload::Device(_)))
     {
-        let cx = SimpleCx::new(llmod, llcx, cgcx.pointer_size);
+        let cx = SimpleCx::new(llmod, llcx, cgcx.pointer_size, rustc_abi::AddressSpace(cgcx.default_address_space));
         for func in cx.get_functions() {
             let offload_kernel = "offload-kernel";
             if !attributes::has_string_attr(func, offload_kernel) {
@@ -837,7 +861,7 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
                 dcx.emit_err(crate::diagnostics::OffloadWithoutAbsPath);
             } else if !matches!(
                 device_pathbuf.extension().and_then(|e| e.to_str()),
-                Some("ptx" | "elf")
+                Some("ptx" | "elf" | "spv")
             ) {
                 dcx.emit_err(crate::diagnostics::OffloadWrongFileName);
             } else if !device_pathbuf.exists() {

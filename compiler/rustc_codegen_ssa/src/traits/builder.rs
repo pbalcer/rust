@@ -311,7 +311,7 @@ pub trait BuilderMethods<'a, 'tcx>:
         // <https://llvm.org/docs/LangRef.html#assume-operand-bundles>
         // but this works fine for all backends.
 
-        let null = self.const_null(self.type_ptr());
+        let null = self.const_null(self.val_ty(val));
         let is_null = self.icmp(IntPredicate::IntNE, val, null);
         self.assume(is_null);
     }

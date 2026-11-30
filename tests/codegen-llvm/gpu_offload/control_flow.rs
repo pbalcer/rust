@@ -10,19 +10,19 @@
 #![feature(rustc_attrs)]
 #![no_main]
 
-// CHECK: @.offload_sizes.[[K:[^ ]*foo]] = private unnamed_addr constant
+// The read-only `A` is copied to the device in every iteration, but never copied back.
+// CHECK-LABEL: define{{( dso_local)?}} void @main()
+// CHECK: bb3:
+// CHECK: call ptr @__rust_offload_device(i32 -1)
+// CHECK: call ptr @olMemAlloc({{.*}}, i32 1, i64 24, ptr nonnull %.offload_dev_ptrs)
+// CHECK: call ptr @olMemcpy(ptr [[Q:%[0-9]+]], ptr [[DPTR:%[0-9]+]], ptr {{%[0-9]+}}, ptr nonnull %A, ptr null, i64 24)
+// CHECK: call ptr @olLaunchKernel(ptr [[Q]], {{.*}}, i64 1, ptr nonnull %.offload_arg_ptrs, ptr nonnull %.offload_arg_sizes)
+// CHECK-NOT: call ptr @olMemcpy
+// CHECK: call ptr @olSyncQueue(ptr [[Q]])
+// CHECK: call ptr @olMemFree({{.*}}, ptr [[DPTR]])
+// CHECK: br i1 %exitcond.not, label %bb4, label %bb3
 
-// CHECK: define{{( dso_local)?}} void @main()
-// CHECK-NOT: define
-// CHECK: %.offload_baseptrs = alloca [8 x i8], align 8
-// CHECK-NEXT: %.offload_ptrs = alloca [8 x i8], align 8
-// CHECK-NEXT: %kernel_args = alloca [104 x i8], align 8
-// CHECK: br label %bb3
-// CHECK-NOT define
-// CHECK: bb3
-// CHECK: call void @__tgt_target_data_begin_mapper(ptr nonnull @anon.{{.*}}.1, i64 -1, i32 1, ptr nonnull %.offload_baseptrs, ptr nonnull %.offload_ptrs, ptr nonnull @.offload_sizes.[[K]], ptr nonnull @.offload_maptypes.[[K]].begin, ptr null, ptr null)
-// CHECK: = call i32 @__tgt_target_kernel(ptr nonnull @anon.{{.*}}.1, i64 -1, i32 256, i32 32, ptr nonnull @.[[K]].region_id, ptr nonnull %kernel_args)
-// CHECK-NEXT: call void @__tgt_target_data_end_mapper(ptr nonnull @anon.{{.*}}.1, i64 -1, i32 1, ptr nonnull %.offload_baseptrs, ptr nonnull %.offload_ptrs, ptr nonnull @.offload_sizes.[[K]], ptr nonnull @.offload_maptypes.[[K]].end, ptr null, ptr null)
+
 #[unsafe(no_mangle)]
 unsafe fn main() {
     let A = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0];

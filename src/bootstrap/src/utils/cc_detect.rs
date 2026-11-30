@@ -96,8 +96,14 @@ pub(crate) fn fill_compilers(sess: &mut Session) {
         targets.insert(TargetSelection::from_user("wasm32-wasip2"));
     }
 
-    for target in targets {
-        fill_target_compiler(sess, target);
+    for target in targets.iter().filter(|t| !t.contains("spirv")) {
+        fill_target_compiler(sess, *target);
+    }
+    // SPIR-V device code is lowered by LLVM alone, and cc-rs doesn't know the target. Nothing is
+    // compiled with a C compiler for it, so record the host's as a placeholder.
+    for target in targets.iter().filter(|t| t.contains("spirv")) {
+        let host_cc = sess.cc[&sess.host_target].clone();
+        sess.cc.insert(*target, host_cc);
     }
 }
 

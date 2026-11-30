@@ -207,6 +207,13 @@ pub fn initialize_available_targets() {
         LLVMInitializeNVPTXAsmPrinter
     );
     init_target!(
+        llvm_component = "spirv",
+        LLVMInitializeSPIRVTargetInfo,
+        LLVMInitializeSPIRVTarget,
+        LLVMInitializeSPIRVTargetMC,
+        LLVMInitializeSPIRVAsmPrinter
+    );
+    init_target!(
         llvm_component = "hexagon",
         LLVMInitializeHexagonTargetInfo,
         LLVMInitializeHexagonTarget,

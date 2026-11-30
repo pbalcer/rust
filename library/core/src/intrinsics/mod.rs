@@ -3322,7 +3322,7 @@ pub const fn offload<F, T: crate::marker::Tuple, R>(
     args: T,
 ) -> R;
 
-/// Returns the number of offload devices available on the system.
+/// Returns the number of offload devices that can run the embedded device image.
 ///
 /// Use this to discover which `device_id` values are valid to pass to
 /// [`offload`]. Devices are numbered from `0` to the returned value minus one.

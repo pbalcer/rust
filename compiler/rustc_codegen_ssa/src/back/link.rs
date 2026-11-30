@@ -3061,9 +3061,7 @@ fn linker_with_args(
     );
 
     if sess.opts.unstable_opts.offload.iter().any(|o| matches!(o, config::Offload::Host(_))) {
-        cmd.link_dylib_by_name("omptarget", false, true);
-        cmd.link_dylib_by_name("omp", false, true);
-        cmd.link_args(["-z", "nostart-stop-gc"]);
+        cmd.link_dylib_by_name("LLVMOffload", false, true);
         cmd.link_arg("-rpath");
         cmd.link_arg(std::path::absolute(&*sess.target_tlib_path.dir).unwrap());
     }

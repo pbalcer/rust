@@ -1345,11 +1345,8 @@ impl CommandLineStep for OmpOffload {
         let out_dir = builder.out.join(self.target.triple).join("offload");
 
         let lib_ext = std::env::consts::DLL_EXTENSION;
-        let files = vec![
-            out_dir.join("lib").join("libLLVMOffload").with_extension(lib_ext),
-            out_dir.join("lib").join("libomp").with_extension(lib_ext),
-            out_dir.join("lib").join("libomptarget").with_extension(lib_ext),
-        ];
+        // std::offload calls liboffload directly, so neither libomp nor libomptarget are needed.
+        let files = vec![out_dir.join("lib").join("libLLVMOffload").with_extension(lib_ext)];
 
         // Offload/OpenMP are just subfolders of LLVM, so we can use the LLVM sha.
         static STAMP_HASH_MEMO: OnceLock<String> = OnceLock::new();
@@ -1483,8 +1480,6 @@ impl CommandLineStep for OmpOffload {
         let profile = get_llvm_profile(&builder.config);
         trace!(?profile);
 
-        // FIXME(offload): Once we move from OMP to Offload (Ol) APIs, we should drop the openmp
-        // runtime to simplify our build. So far, these are still under development.
         cfg.out_dir(&out_dir)
             .profile(profile)
             .define("LLVM_ENABLE_ASSERTIONS", "ON")
@@ -1498,7 +1493,7 @@ impl CommandLineStep for OmpOffload {
         }
 
         // The offload library provides functionality which only makes sense on the host.
-        cfg.define("LLVM_ENABLE_RUNTIMES", "openmp;offload");
+        cfg.define("LLVM_ENABLE_RUNTIMES", "offload").define("BUILD_LIBOMPTARGET", "OFF");
 
         cfg.build();
 

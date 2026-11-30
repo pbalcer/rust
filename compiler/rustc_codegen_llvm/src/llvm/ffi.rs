@@ -180,6 +180,7 @@ pub(crate) enum CallConv {
     Msp430Intr = 69,
     X86_ThisCall = 70,
     PtxKernel = 71,
+    SpirKernel = 76,
     X86_64_SysV = 78,
     X86_64_Win64 = 79,
     X86_VectorCall = 80,
@@ -985,6 +986,7 @@ unsafe extern "C" {
 
     pub(crate) fn LLVMGetElementType<'ll>(Ty: Type<'ll>) -> Type<'ll>;
     pub(crate) fn LLVMGetVectorSize<'ll>(VectorTy: Type<'ll>) -> c_uint;
+    pub(crate) fn LLVMGetArrayLength2<'ll>(ArrayTy: Type<'ll>) -> u64;
 
     // Operations on other types
     pub(crate) fn LLVMVoidTypeInContext<'ll>(C: Context<'ll>) -> Type<'ll>;

@@ -36,7 +36,7 @@ use tracing::debug;
 use crate::abi::FnAbiLlvmExt;
 use crate::builder::Builder;
 use crate::builder::autodiff::{adjust_activity_to_abi, generate_enzyme_call};
-use crate::builder::gpu_offload::{self, OffloadKernelDims, declare_omp_get_num_devices};
+use crate::builder::gpu_offload::{self, OffloadKernelDims, declare_num_devices};
 use crate::context::CodegenCx;
 use crate::declare::declare_raw_fn;
 use crate::diagnostics::{
@@ -142,7 +142,7 @@ impl<'ll, 'tcx> Builder<'_, 'll, 'tcx> {
                 return IntrinsicResult::WroteIntoPlace;
             }
             sym::offload_get_num_devices => {
-                let (fn_decl, fn_ty) = declare_omp_get_num_devices(self.cx);
+                let (fn_decl, fn_ty) = declare_num_devices(self.cx);
 
                 let llval =
                     self.call(fn_ty, None, None, fn_decl, ReturnSlot::Direct, &[], None, None);

@@ -21,10 +21,10 @@ fn kernel() {}
 
 // CHECK-LABEL: define{{( dso_local)?}} void @main()
 // CHECK: store i32 99, ptr %device, align 4
-// CHECK-NEXT: %{{[0-9_]+}} = call i32 @omp_get_num_devices()
+// CHECK-NEXT: %{{[0-9_]+}} = call i32 @__rust_offload_num_devices()
 // CHECK-NEXT: %{{[0-9_]+}} = load i32, ptr %device, align 4
 // CHECK-NEXT: %{{[0-9_]+}} = icmp slt i32 %{{[0-9_]+}}, %{{[0-9_]+}}
 // CHECK-NEXT: br i1 %{{[0-9_]+}}, label %bb{{[0-9]+}}, label %bb{{[0-9]+}}
 // CHECK: call void @{{.*}}panic_fmt
 // CHECK: unreachable
-// CHECK: call i32 @__tgt_target_kernel
+// CHECK: call ptr @olLaunchKernel
