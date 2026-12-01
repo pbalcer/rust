@@ -40,9 +40,9 @@ where
     }
 }
 
-/// Calling convention for SPIR-V kernels (`OpEntryPoint Kernel`). Scalars are passed directly;
-/// everything else (e.g. the parameter tuple of an `#[offload_kernel]`) is passed by value as a
-/// `byval` pointer to private memory, like clang does for SYCL kernel objects.
+/// Calling convention for SPIR-V kernels (`OpEntryPoint Kernel`). Every argument (e.g. the
+/// parameter tuple of an `#[offload_kernel]`, even if it is a single scalar) is passed by value as
+/// a `byval` pointer to private memory, like clang does for SYCL kernel objects.
 pub(crate) struct SpirvKernelCallConv;
 
 impl<'a, Ty, C> ComputeCallConv<'a, Ty, C> for SpirvKernelCallConv
@@ -62,9 +62,6 @@ where
 
     fn compute_arg_abi(&mut self, _cx: &C, arg: &mut ArgAbi<'a, Ty>, _is_vararg: bool) {
         if arg.is_ignore() {
-            return;
-        }
-        if let super::PassMode::Direct(_) = arg.mode {
             return;
         }
         arg.pass_by_stack_offset(None);

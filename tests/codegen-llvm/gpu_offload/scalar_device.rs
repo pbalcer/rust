@@ -30,3 +30,17 @@ pub unsafe extern "gpu-kernel" fn foo(args: (*mut f32, f32)) {
         *x = k;
     };
 }
+
+// A single-scalar tuple is passed directly on nvptx and amdgpu, and `byval` like any other tuple
+// on SPIR-V, so SPIR-V kernels have one ABI path.
+// CHECK: ; Function Attrs
+// nvptx-NEXT: define ptx_kernel void @bar(ptr %args)
+// amdgpu-NEXT: define amdgpu_kernel void @bar(ptr %args)
+// spirv-NEXT: define spir_kernel void @bar(ptr {{.*}}byval({ [8 x i8] }) align 8 {{.*}}%0)
+#[unsafe(no_mangle)]
+#[rustc_offload_kernel]
+pub unsafe extern "gpu-kernel" fn bar(args: (*mut u32,)) {
+    unsafe {
+        *args.0 = 1;
+    };
+}

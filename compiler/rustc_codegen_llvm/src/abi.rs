@@ -2,7 +2,7 @@ use std::{assert_matches, cmp};
 
 use libc::c_uint;
 use rustc_abi::{
-    AddressSpace, ArmCall, BackendRepr, CanonAbi, Float, HasDataLayout, InterruptKind, Primitive, Reg, RegKind,
+    ArmCall, BackendRepr, CanonAbi, Float, HasDataLayout, InterruptKind, Primitive, Reg, RegKind,
     Size, X86Call,
 };
 use rustc_codegen_ssa::MemFlags;
@@ -576,13 +576,6 @@ impl<'ll, 'tcx> FnAbiLlvmExt<'ll, 'tcx> for FnAbi<'tcx, Ty<'tcx>> {
             PassMode::IndirectUnsized { .. } => bug!("unsized returns are not supported"),
         };
 
-        // SPIR-V kernels can't take Generic pointers; pass them as CrossWorkgroup, like clang
-        // (`SPIRVABIInfo::classifyKernelArgumentType`). `get_param` casts them back.
-        let spirv_kernel = self.conv == CanonAbi::GpuKernel && cx.sess().target.arch == Arch::SpirV;
-        let kernel_ty = |ty: Type<'ll>| {
-            if spirv_kernel && ty == cx.type_ptr() { cx.type_ptr_ext(SPIRV_KERNEL_ARG_AS) } else { ty }
-        };
-
         for arg in args {
             // Note that the exact number of arguments pushed here is carefully synchronized with
             // code all over the place, both in the codegen_llvm and codegen_ssa crates. That's how
@@ -593,16 +586,14 @@ impl<'ll, 'tcx> FnAbiLlvmExt<'ll, 'tcx> for FnAbi<'tcx, Ty<'tcx>> {
                     // ABI-compatible Rust types have the same `layout.abi` (up to validity ranges),
                     // and for Scalar ABIs the LLVM type is fully determined by `layout.abi`,
                     // guaranteeing that we generate ABI-compatible LLVM IR.
-                    kernel_ty(arg.layout.immediate_llvm_type(cx))
+                    arg.layout.immediate_llvm_type(cx)
                 }
                 PassMode::Pair(..) => {
                     // ABI-compatible Rust types have the same `layout.abi` (up to validity ranges),
                     // so for ScalarPair we can easily be sure that we are generating ABI-compatible
                     // LLVM IR.
-                    llargument_tys
-                        .push(kernel_ty(arg.layout.scalar_pair_element_llvm_type(cx, 0, true)));
-                    llargument_tys
-                        .push(kernel_ty(arg.layout.scalar_pair_element_llvm_type(cx, 1, true)));
+                    llargument_tys.push(arg.layout.scalar_pair_element_llvm_type(cx, 0, true));
+                    llargument_tys.push(arg.layout.scalar_pair_element_llvm_type(cx, 1, true));
                     continue;
                 }
                 PassMode::IndirectUnsized { attrs: _, meta_attrs: _ } => {
@@ -946,8 +937,8 @@ impl<'ll, 'tcx> FnAbiLlvmExt<'ll, 'tcx> for FnAbi<'tcx, Ty<'tcx>> {
 impl AbiBuilderMethods for Builder<'_, '_, '_> {
     fn get_param(&mut self, index: usize) -> Self::Value {
         let param = llvm::get_param(self.llfn(), index as c_uint);
-        // SPIR-V kernel pointer parameters are CrossWorkgroup (see `llvm_type`) or `byval` in
-        // private memory; Rust code uses Generic pointers.
+        // SPIR-V kernels take their arguments `byval` in private memory (see the SPIR-V kernel
+        // calling convention); Rust code uses Generic pointers.
         let ty = self.val_ty(param);
         if self.cx.sess().target.arch == Arch::SpirV
             && self.type_kind(ty) == TypeKind::Pointer
@@ -965,9 +956,6 @@ fn byval_type<'ll>(cx: &CodegenCx<'ll, '_>, size: Size) -> Type<'ll> {
     let bytes = cx.type_byte_array(size);
     if cx.sess().target.arch == Arch::SpirV { cx.type_struct(&[bytes]) } else { bytes }
 }
-
-/// SPIR-V `CrossWorkgroup` (global memory), the address space of kernel pointer parameters.
-const SPIRV_KERNEL_ARG_AS: AddressSpace = AddressSpace(1);
 
 /// Determines the appropriate [`llvm::CallConv`] to use for a given function
 /// ABI, for the current target.
