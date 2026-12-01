@@ -9,8 +9,9 @@
 //@ no-prefer-dynamic
 //@ needs-offload
 
-// This test verifies that the offload intrinsic is properly handling scalar args on the device,
-// replacing the args by i64 and then trunc and cast them to the original type
+// An `#[offload_kernel]` takes its parameters as one tuple, passed by value; this is the kernel as
+// expanded on the device. Offload runtimes pass the tuple, built on the host, as the kernel's only
+// argument.
 
 #![feature(abi_gpu_kernel, rustc_attrs, no_core)]
 #![no_core]
@@ -18,25 +19,13 @@
 extern crate minicore;
 
 // CHECK: ; Function Attrs
-// nvptx-NEXT: define ptx_kernel void @foo(ptr %0, i64 %1)
-// amdgpu-NEXT: define amdgpu_kernel void @foo(ptr %0, i64 %1)
-// Kernel pointer parameters are CrossWorkgroup on SPIR-V, and cast to Generic.
-// spirv-NEXT: define spir_kernel void @foo(ptr addrspace(1) %0, i64 %1)
-// CHECK-NEXT: entry:
-// CHECK-NEXT: %2 = trunc i64 %1 to i32
-// CHECK-NEXT: %3 = bitcast i32 %2 to float
-// CHECK-NEXT: br label %start
-// CHECK: start:
-// nvptx-NEXT: store float %3, ptr %0, align 4
-// amdgpu-NEXT: store float %3, ptr %0, align 4
-// spirv-NEXT: [[P:%[^ ]+]] = addrspacecast ptr addrspace(1) %0 to ptr addrspace(4)
-// spirv-NEXT: store float %3, ptr addrspace(4) [[P]], align 4
-// CHECK-NEXT: ret void
-// CHECK-NEXT: }
-
+// nvptx-NEXT: define ptx_kernel void @foo([2 x i64] %0)
+// amdgpu-NEXT: define amdgpu_kernel void @foo(ptr addrspace(4) {{.*}}byref([16 x i8]) align 8 {{.*}}%0)
+// spirv-NEXT: define spir_kernel void @foo(ptr {{.*}}byval({ [16 x i8] }) align 8 {{.*}}%0)
 #[unsafe(no_mangle)]
 #[rustc_offload_kernel]
-pub unsafe extern "gpu-kernel" fn foo(x: *mut f32, k: f32) {
+pub unsafe extern "gpu-kernel" fn foo(args: (*mut f32, f32)) {
+    let (x, k) = args;
     unsafe {
         *x = k;
     };

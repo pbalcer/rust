@@ -378,14 +378,51 @@ impl<'a, 'tcx> rustc_middle::ty::InternerDecoder for OffloadManifestDecoder<'a, 
     }
 }
 
-/// Write a list of offload kernel instances to the manifest file.
+/// Size, alignment and field offsets (in bytes) of a kernel's parameter tuple.
+///
+/// Offload runtimes build the tuple on the host and the kernel reads it on the device, so both
+/// targets must lay it out the same way.
+pub(crate) type ArgsLayout = (u64, u64, Vec<u64>);
+
+/// The layout of the parameter tuple of the kernel `instance`, as compiled for the current target.
+pub(crate) fn kernel_args_layout<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: ty::Instance<'tcx>,
+) -> Option<ArgsLayout> {
+    let sig = tcx.fn_sig(instance.def_id()).instantiate(tcx, instance.args).skip_norm_wip();
+    let sig = tcx.instantiate_bound_regions_with_erased(sig);
+    let inputs = sig.inputs();
+    let device = tcx
+        .sess
+        .opts
+        .unstable_opts
+        .offload
+        .iter()
+        .any(|o| matches!(o, rustc_session::config::Offload::Device(_)));
+    // On the device, `#[offload_kernel]` takes the host item's parameters as one tuple.
+    let args_ty = match (device, inputs) {
+        (false, _) => Ty::new_tup(tcx, inputs),
+        (true, []) => tcx.types.unit,
+        (true, [args]) => *args,
+        (true, _) => return None,
+    };
+    let typing_env = ty::TypingEnv::fully_monomorphized();
+    let args_ty = tcx.normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(args_ty));
+    let layout = tcx.layout_of(typing_env.as_query_input(args_ty)).ok()?;
+    let offsets = (0..layout.fields.count()).map(|i| layout.fields.offset(i).bytes()).collect();
+    Some((layout.size.bytes(), layout.align.bytes(), offsets))
+}
+
+/// Write a list of offload kernel instances, with their argument layouts, to the manifest file.
 pub(crate) fn write_manifest<'tcx>(
     path: &std::path::Path,
     tcx: TyCtxt<'tcx>,
     instances: &[ty::Instance<'tcx>],
 ) -> std::io::Result<()> {
     let mut encoder = OffloadManifestEncoder::new(path, tcx)?;
-    instances.encode(&mut encoder);
+    let entries: Vec<_> =
+        instances.iter().map(|&i| (i, kernel_args_layout(tcx, i))).collect();
+    entries.encode(&mut encoder);
     encoder.finish()
 }
 
@@ -433,16 +470,17 @@ pub fn write_host_metadata_offload_manifest<'tcx>(tcx: TyCtxt<'tcx>) {
     }
 }
 
-/// Read a list of offload kernel instances from the manifest file.
+/// Read a list of offload kernel instances, with their host argument layouts, from the manifest
+/// file.
 pub(crate) fn read_manifest<'tcx>(
     path: &std::path::Path,
     tcx: TyCtxt<'tcx>,
-) -> std::io::Result<Vec<ty::Instance<'tcx>>> {
+) -> std::io::Result<Vec<(ty::Instance<'tcx>, Option<ArgsLayout>)>> {
     let data = fs::read(path)?;
     let mut decoder = OffloadManifestDecoder::new(&data, tcx)
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid manifest"))?;
 
-    let instances: Vec<ty::Instance<'tcx>> = Decodable::decode(&mut decoder);
+    let instances: Vec<(ty::Instance<'tcx>, Option<ArgsLayout>)> = Decodable::decode(&mut decoder);
 
     Ok(instances)
 }

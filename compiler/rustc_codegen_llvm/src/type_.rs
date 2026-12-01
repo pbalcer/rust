@@ -65,11 +65,6 @@ impl<'ll, CX: Borrow<SCx<'ll>>> GenericCx<'ll, CX> {
         unsafe { llvm::LLVMScalableVectorType(ty, count as c_uint) }
     }
 
-    pub(crate) fn add_func(&self, name: &str, ty: FunctionSignature<'ll>) -> Value<'ll> {
-        let name = SmallCStr::new(name);
-        unsafe { llvm::LLVMAddFunction(self.llmod(), name.as_ptr(), ty) }
-    }
-
     pub(crate) fn get_return_type(&self, ty: FunctionSignature<'ll>) -> Type<'ll> {
         unsafe { llvm::LLVMGetReturnType(ty) }
     }

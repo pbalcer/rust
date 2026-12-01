@@ -1,4 +1,4 @@
-use rustc_abi::{CanonAbi, HasDataLayout, TyAbiInterface};
+use rustc_abi::{AddressSpace, CanonAbi, HasDataLayout, TyAbiInterface};
 
 use crate::callconv::{ArgAbi, ComputeCallConv};
 
@@ -40,9 +40,9 @@ where
     }
 }
 
-/// Calling convention for SPIR-V kernels (`OpEntryPoint Kernel`). Scalars and scalar pairs (e.g.
-/// slices) are passed directly, one kernel parameter per scalar, which is how the host passes
-/// them to the driver. Other aggregates are passed indirectly.
+/// Calling convention for SPIR-V kernels (`OpEntryPoint Kernel`). Scalars are passed directly;
+/// everything else (e.g. the parameter tuple of an `#[offload_kernel]`) is passed by value as a
+/// `byval` pointer to private memory, like clang does for SYCL kernel objects.
 pub(crate) struct SpirvKernelCallConv;
 
 impl<'a, Ty, C> ComputeCallConv<'a, Ty, C> for SpirvKernelCallConv
@@ -64,9 +64,13 @@ where
         if arg.is_ignore() {
             return;
         }
-        match arg.mode {
-            super::PassMode::Direct(_) | super::PassMode::Pair(..) => {}
-            _ => arg.make_indirect(),
+        if let super::PassMode::Direct(_) = arg.mode {
+            return;
+        }
+        arg.pass_by_stack_offset(None);
+        if let super::PassMode::Indirect { ref mut address_space, .. } = arg.mode {
+            // `Function` storage class.
+            *address_space = Some(AddressSpace::ZERO);
         }
     }
 }

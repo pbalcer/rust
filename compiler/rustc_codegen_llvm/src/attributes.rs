@@ -42,14 +42,6 @@ pub(crate) fn apply_to_callsite<'ll>(
     }
 }
 
-pub(crate) fn has_string_attr<'ll>(llfn: Value<'ll>, name: &str) -> bool {
-    llvm::HasStringAttribute(llfn, name)
-}
-
-pub(crate) fn remove_string_attr_from_llfn<'ll>(llfn: Value<'ll>, name: &str) {
-    llvm::RemoveStringAttrFromFn(llfn, name);
-}
-
 /// Get LLVM attribute for the provided inline heuristic.
 #[inline]
 pub(crate) fn inline_attr<'tcx, 'll>(
@@ -564,10 +556,6 @@ pub(crate) fn llfn_attrs_from_instance<'ll, 'tcx>(
 
     if codegen_fn_attrs.flags.contains(CodegenFnAttrFlags::NO_BUILTINS) {
         to_add.push(llvm::CreateAttrString(cx.llcx, "no-builtins"));
-    }
-
-    if codegen_fn_attrs.flags.contains(CodegenFnAttrFlags::OFFLOAD_KERNEL) {
-        to_add.push(llvm::CreateAttrString(cx.llcx, "offload-kernel"))
     }
 
     if codegen_fn_attrs.flags.contains(CodegenFnAttrFlags::COLD) {

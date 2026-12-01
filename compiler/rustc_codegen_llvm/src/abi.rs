@@ -24,7 +24,7 @@ use smallvec::SmallVec;
 use crate::attributes::{self, llfn_attrs_from_instance};
 use crate::builder::Builder;
 use crate::context::CodegenCx;
-use crate::llvm::{self, Attribute, AttributePlace, FunctionSignature, Type, Value};
+use crate::llvm::{self, Attribute, AttributePlace, FunctionSignature, Type, TypeKind, Value};
 use crate::type_of::LayoutLlvmExt;
 
 trait ArgAttributesExt {
@@ -736,7 +736,7 @@ impl<'ll, 'tcx> FnAbiLlvmExt<'ll, 'tcx> for FnAbi<'tcx, Ty<'tcx>> {
                 PassMode::Ignore => {}
                 PassMode::Indirect { attrs, address_space: _, mode: IndirectMode::OnStack } => {
                     let i = apply(attrs);
-                    let byval = llvm::CreateByValAttr(cx.llcx, cx.type_byte_array(arg.layout.size));
+                    let byval = llvm::CreateByValAttr(cx.llcx, byval_type(cx, arg.layout.size));
                     attributes::apply_to_llfn(llfn, llvm::AttributePlace::Argument(i), &[byval]);
                 }
                 PassMode::Indirect {
@@ -867,7 +867,7 @@ impl<'ll, 'tcx> FnAbiLlvmExt<'ll, 'tcx> for FnAbi<'tcx, Ty<'tcx>> {
                 PassMode::Indirect { attrs, address_space: _, mode: IndirectMode::OnStack } => {
                     let i = apply(bx.cx, attrs);
                     let byval =
-                        llvm::CreateByValAttr(bx.cx.llcx, bx.cx.type_byte_array(arg.layout.size));
+                        llvm::CreateByValAttr(bx.cx.llcx, byval_type(bx.cx, arg.layout.size));
                     attributes::apply_to_callsite(
                         callsite,
                         llvm::AttributePlace::Argument(i),
@@ -946,14 +946,24 @@ impl<'ll, 'tcx> FnAbiLlvmExt<'ll, 'tcx> for FnAbi<'tcx, Ty<'tcx>> {
 impl AbiBuilderMethods for Builder<'_, '_, '_> {
     fn get_param(&mut self, index: usize) -> Self::Value {
         let param = llvm::get_param(self.llfn(), index as c_uint);
-        // SPIR-V kernel pointer parameters are CrossWorkgroup, see `llvm_type`.
+        // SPIR-V kernel pointer parameters are CrossWorkgroup (see `llvm_type`) or `byval` in
+        // private memory; Rust code uses Generic pointers.
+        let ty = self.val_ty(param);
         if self.cx.sess().target.arch == Arch::SpirV
-            && self.val_ty(param) == self.type_ptr_ext(SPIRV_KERNEL_ARG_AS)
+            && self.type_kind(ty) == TypeKind::Pointer
+            && ty != self.type_ptr()
         {
             return self.pointercast(param, self.type_ptr());
         }
         param
     }
+}
+
+/// The type of a `byval` argument of `size` bytes. SPIR-V drivers reject array types as kernel
+/// arguments, so it is wrapped in a struct there (clang passes SYCL kernel objects as structs).
+fn byval_type<'ll>(cx: &CodegenCx<'ll, '_>, size: Size) -> Type<'ll> {
+    let bytes = cx.type_byte_array(size);
+    if cx.sess().target.arch == Arch::SpirV { cx.type_struct(&[bytes]) } else { bytes }
 }
 
 /// SPIR-V `CrossWorkgroup` (global memory), the address space of kernel pointer parameters.

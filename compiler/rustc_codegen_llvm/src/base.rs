@@ -23,12 +23,11 @@ use rustc_middle::dep_graph;
 use rustc_middle::middle::codegen_fn_attrs::{CodegenFnAttrs, SanitizerFnAttrs};
 use rustc_middle::mono::Visibility;
 use rustc_middle::ty::TyCtxt;
-use rustc_session::config::{DebugInfo, Offload};
+use rustc_session::config::DebugInfo;
 use rustc_span::Symbol;
 use rustc_target::spec::SanitizerSet;
 
 use crate::builder::Builder;
-use crate::builder::gpu_offload::OffloadGlobals;
 use crate::context::CodegenCx;
 use crate::llvm::{self, Value};
 use crate::{ModuleLlvm, attributes};
@@ -95,23 +94,6 @@ pub(crate) fn compile_codegen_unit(
         let llvm_module = ModuleLlvm::new(tcx, cgu_name.as_str());
         llvm_module.with_module_refs(|module_refs| {
             let mut cx = CodegenCx::new(tcx, cgu, module_refs, needs_bitcode);
-
-            // Declare and store globals shared by all offload kernels
-            //
-            // These globals are left in the LLVM-IR host module so all kernels can access them.
-            // They are necessary for correct offload execution. We do this here to simplify the
-            // `offload` intrinsic, avoiding the need for tracking whether it's the first
-            // intrinsic call or not.
-            let has_host_offload = cx
-                .sess()
-                .opts
-                .unstable_opts
-                .offload
-                .iter()
-                .any(|o| matches!(o, Offload::Host(_) | Offload::Test));
-            if has_host_offload && !cx.sess().target.is_like_gpu {
-                cx.offload_globals.replace(Some(OffloadGlobals::declare(&cx)));
-            }
 
             let mono_items = cx.codegen_unit.items_in_deterministic_order(cx.tcx);
             for &(mono_item, data) in &mono_items {

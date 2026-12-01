@@ -35,7 +35,6 @@ use smallvec::SmallVec;
 use crate::abi::to_llvm_calling_convention;
 use crate::back::llvm_backend::ModuleRefs;
 use crate::back::write::to_llvm_code_model;
-use crate::builder::gpu_offload::{OffloadGlobals, OffloadKernelGlobals};
 use crate::callee::get_fn;
 use crate::debuginfo::metadata::apply_vcall_visibility_metadata;
 use crate::llvm::{self, FunctionSignature, Metadata, MetadataKindId, Module, Type, Value};
@@ -172,12 +171,6 @@ pub(crate) struct FullCx<'ll, 'tcx> {
 
     /// Cache of Objective-C selector references
     pub objc_selrefs: RefCell<FxHashMap<Symbol, Value<'ll>>>,
-
-    /// Globals shared by the offloading runtime
-    pub offload_globals: RefCell<Option<OffloadGlobals<'ll>>>,
-
-    /// Cache of kernel-specific globals
-    pub offload_kernel_cache: RefCell<FxHashMap<String, OffloadKernelGlobals<'ll>>>,
 }
 
 fn to_llvm_tls_model(tls_model: TlsModel) -> llvm::ThreadLocalMode {
@@ -750,8 +743,6 @@ impl<'ll, 'tcx> CodegenCx<'ll, 'tcx> {
                 objc_class_t: Cell::new(None),
                 objc_classrefs: Default::default(),
                 objc_selrefs: Default::default(),
-                offload_globals: Default::default(),
-                offload_kernel_cache: Default::default(),
             },
             PhantomData,
         )
@@ -924,10 +915,6 @@ impl<'ll, CX: Borrow<SCx<'ll>>> GenericCx<'ll, CX> {
         unsafe { llvm::LLVMConstInt(ty, val, llvm::FALSE) }
     }
 
-    pub(crate) fn get_const_i64(&self, n: u64) -> Value<'ll> {
-        self.get_const_int(self.type_i64(), n)
-    }
-
     pub(crate) fn get_const_i32(&self, n: u64) -> Value<'ll> {
         self.get_const_int(self.type_i32(), n)
     }
@@ -938,16 +925,6 @@ impl<'ll, CX: Borrow<SCx<'ll>>> GenericCx<'ll, CX> {
 
     pub(crate) fn create_metadata(&self, name: &[u8]) -> &'ll Metadata {
         unsafe { llvm::LLVMMDStringInContext2(self.llcx(), name.as_ptr(), name.len()) }
-    }
-
-    pub(crate) fn get_functions(&self) -> Vec<Value<'ll>> {
-        let mut functions = vec![];
-        let mut func = unsafe { llvm::LLVMGetFirstFunction(self.llmod()) };
-        while let Some(f) = func {
-            functions.push(f);
-            func = unsafe { llvm::LLVMGetNextFunction(f) }
-        }
-        functions
     }
 }
 

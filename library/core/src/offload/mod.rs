@@ -1,5 +1,52 @@
 // offload module
+use core::ffi::CStr;
+use core::marker::{PhantomData, Tuple};
 use core::ptr::NonNull;
+
+/// A handle to an offload kernel whose parameters are `Args`, obtained with [`kernel_of`].
+///
+/// The compiler provides the kernels; launching them is up to an offload runtime library, which
+/// finds the kernel in the device image embedded in the binary by its [`name`](Self::name).
+#[unstable(feature = "gpu_offload", issue = "131513")]
+pub struct Kernel<Args> {
+    name: &'static [u8],
+    _args: PhantomData<fn(Args)>,
+}
+
+#[unstable(feature = "gpu_offload", issue = "131513")]
+impl<Args> Kernel<Args> {
+    /// The symbol name of the kernel in the device image.
+    pub fn name(&self) -> &'static CStr {
+        // SAFETY: `offload_kernel_name` returns a NUL-terminated name without interior NULs.
+        unsafe { CStr::from_bytes_with_nul_unchecked(self.name) }
+    }
+}
+
+#[unstable(feature = "gpu_offload", issue = "131513")]
+impl<Args> Clone for Kernel<Args> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+#[unstable(feature = "gpu_offload", issue = "131513")]
+impl<Args> Copy for Kernel<Args> {}
+
+#[unstable(feature = "gpu_offload", issue = "131513")]
+impl<Args> core::fmt::Debug for Kernel<Args> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Kernel").field("name", &self.name()).finish()
+    }
+}
+
+/// Returns the handle of the `#[offload_kernel]` function `f`.
+///
+/// This also makes sure the kernel (and the generic instantiation `f` names) is compiled for the
+/// device.
+#[unstable(feature = "gpu_offload", issue = "131513")]
+pub fn kernel_of<F: FnOnce<Args>, Args: Tuple>(f: F) -> Kernel<Args> {
+    Kernel { name: crate::intrinsics::offload_kernel_name(f), _args: PhantomData }
+}
 
 #[unstable(feature = "gpu_offload", issue = "131513")]
 pub use crate::macros::builtin::offload_kernel;

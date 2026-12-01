@@ -127,6 +127,7 @@ fn intrinsic_operation_unsafety(tcx: TyCtxt<'_>, intrinsic_id: LocalDefId) -> hi
         | sym::needs_drop
         | sym::offload
         | sym::offload_get_num_devices
+        | sym::offload_kernel_name
         | sym::overflow_checks
         | sym::powf
         | sym::powi
@@ -413,6 +414,12 @@ pub(crate) fn check_intrinsic_type(
             param(2),
         ),
         sym::offload_get_num_devices => (0, 0, vec![], tcx.types.i32),
+        sym::offload_kernel_name => (
+            1,
+            0,
+            vec![param(0)],
+            Ty::new_imm_ref(tcx, tcx.lifetimes.re_static, Ty::new_slice(tcx, tcx.types.u8)),
+        ),
         sym::offset => (2, 0, vec![param(0), param(1)], param(0)),
         sym::arith_offset => (
             1,

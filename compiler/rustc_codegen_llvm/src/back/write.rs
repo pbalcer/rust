@@ -31,17 +31,14 @@ use crate::back::owned_target_machine::OwnedTargetMachine;
 use crate::back::profiling::{
     LlvmSelfProfiler, selfprofile_after_pass_callback, selfprofile_before_pass_callback,
 };
-use crate::builder::SBuilder;
-use crate::builder::gpu_offload::scalar_width;
-use crate::context::SimpleCx;
 use crate::diagnostics::{
     CopyBitcode, FromLlvmDiag, FromLlvmOptimizationDiag, LlvmError, ParseTargetMachineConfig,
     UnsupportedCompression, WithLlvmError, WriteBytecode,
 };
 use crate::llvm::diagnostic::OptimizationDiagnosticKind::*;
-use crate::llvm::{self, DiagnosticInfo, TpdeWrapper, Type, TypeKind, Value};
+use crate::llvm::{self, DiagnosticInfo, TpdeWrapper};
 use crate::type_::llvm_type_ptr;
-use crate::{LlvmCodegenBackend, ModuleLlvm, attributes, base, common, llvm_util};
+use crate::{LlvmCodegenBackend, ModuleLlvm, base, common, llvm_util};
 
 pub(crate) fn llvm_err<'a>(dcx: DiagCtxtHandle<'_>, err: LlvmError<'a>) -> ! {
     match llvm::last_error() {
@@ -558,7 +555,7 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
     opt_stage: llvm::OptStage,
     autodiff_stage: AutodiffStage,
 ) {
-    let ModuleRefs { llcx, llmod, tm, .. } = module_refs;
+    let ModuleRefs { llmod, tm, .. } = module_refs;
 
     // Enzyme:
     // The whole point of compiler based AD is to differentiate optimized IR instead of unoptimized
@@ -658,134 +655,6 @@ pub(crate) unsafe fn llvm_optimize<'ll>(
     } else {
         None
     };
-
-    // Wraps `old_fn` into a new kernel that takes every scalar argument as an `i64`, so that the
-    // host can pass all kernel arguments as 8-byte values to `olLaunchKernel`.
-    // Returns the new function, or `None` if nothing was wrapped
-    fn handle_offload<'ll>(
-        cx: &SimpleCx<'ll>,
-        old_fn: llvm::Value<'ll>,
-    ) -> Option<llvm::Value<'ll>> {
-        let old_fn_ty = cx.get_type_of_function_global(old_fn);
-        let old_param_types = cx.func_params_types(old_fn_ty);
-        let old_param_count = old_param_types.len();
-        if old_param_count == 0 {
-            return None;
-        }
-
-        // The host passes every argument as an 8-byte value, see
-        // `gpu_offload::gen_call_handling`. Scalars are widened to i64, and arrays of scalars
-        // (e.g. a `&[T]` on nvptx, which is passed as `[2 x i64]`) are split into one i64 per
-        // element, matching the host's (ptr, len) decomposition.
-        fn is_scalar(kind: TypeKind) -> bool {
-            matches!(kind, TypeKind::Half | TypeKind::Float | TypeKind::Double | TypeKind::Integer)
-        }
-        // Returns (element type, length) if `ty` is an array of scalars of at most 64 bits.
-        let split_array = |ty: Type<'ll>| -> Option<(Type<'ll>, u64)> {
-            if cx.type_kind(ty) != TypeKind::Array {
-                return None;
-            }
-            let elem = unsafe { llvm::LLVMGetElementType(ty) };
-            (is_scalar(cx.type_kind(elem)) && scalar_width(cx, elem) <= 64)
-                .then(|| (elem, unsafe { llvm::LLVMGetArrayLength2(ty) }))
-        };
-        let mut new_param_types = Vec::with_capacity(old_param_count);
-        for &old_ty in &old_param_types {
-            if is_scalar(cx.type_kind(old_ty)) {
-                new_param_types.push(cx.type_i64());
-            } else if let Some((_, len)) = split_array(old_ty) {
-                new_param_types.extend((0..len).map(|_| cx.type_i64()));
-            } else {
-                new_param_types.push(old_ty);
-            }
-        }
-
-        // Create the new function type
-        let ret_ty = unsafe { llvm::LLVMGetReturnType(old_fn_ty) };
-        let new_fn_ty = cx.type_func(&new_param_types, ret_ty);
-
-        // Create the new function, with a temporary .offload name to avoid a name collision.
-        let old_fn_name = String::from_utf8(llvm::get_value_name(old_fn)).unwrap();
-        let new_fn_name = format!("{old_fn_name}.offload");
-        let new_fn = cx.add_func(&new_fn_name, new_fn_ty);
-        let bb = SBuilder::append_block(cx, new_fn, "entry");
-        let mut builder = SBuilder::build(cx, bb);
-
-        let mut old_args_rebuilt = Vec::with_capacity(old_param_types.len());
-
-        // Narrows an i64 parameter back to the scalar type `ty`.
-        let narrow = |builder: &mut SBuilder<'_, 'll>, arg: Value<'ll>, ty: Type<'ll>| {
-            let trunc = builder.trunc(arg, cx.type_ix(scalar_width(cx, ty)));
-            builder.bitcast(trunc, ty)
-        };
-        let mut next_param = 0u32;
-        for &old_ty in &old_param_types {
-            let rebuilt = if is_scalar(cx.type_kind(old_ty)) {
-                let arg = llvm::get_param(new_fn, next_param);
-                next_param += 1;
-                narrow(&mut builder, arg, old_ty)
-            } else if let Some((elem, len)) = split_array(old_ty) {
-                let mut agg = unsafe { llvm::LLVMGetPoison(old_ty) };
-                for j in 0..len {
-                    let arg = llvm::get_param(new_fn, next_param);
-                    next_param += 1;
-                    let elt = narrow(&mut builder, arg, elem);
-                    agg = unsafe {
-                        llvm::LLVMBuildInsertValue(builder.llbuilder(), agg, elt, j as u32, c"".as_ptr())
-                    };
-                }
-                agg
-            } else {
-                let arg = llvm::get_param(new_fn, next_param);
-                next_param += 1;
-                arg
-            };
-
-            old_args_rebuilt.push(rebuilt);
-        }
-
-        builder.ret_void();
-
-        // Map the old arguments to the values rebuilt from the new arguments.
-        unsafe {
-            llvm::RustOffloadWrapper::get_instance().llvm_rust_offload_wrapper(
-                old_fn,
-                new_fn,
-                old_args_rebuilt.as_slice(),
-            );
-        }
-
-        llvm::set_linkage(new_fn, llvm::get_linkage(old_fn));
-        llvm::set_visibility(new_fn, llvm::get_visibility(old_fn));
-
-        // Replace all uses of old_fn with new_fn (RAUW)
-        unsafe {
-            llvm::LLVMReplaceAllUsesWith(old_fn, new_fn);
-        }
-        let name = llvm::get_value_name(old_fn);
-        unsafe {
-            llvm::LLVMDeleteFunction(old_fn);
-        }
-        // Now we can re-use the old name, without name collision.
-        llvm::set_value_name(new_fn, &name);
-        Some(new_fn)
-    }
-
-    if cgcx.target_is_like_gpu
-        && config.offload.iter().any(|o| matches!(o, config::Offload::Device(_)))
-    {
-        let cx = SimpleCx::new(llmod, llcx, cgcx.pointer_size, rustc_abi::AddressSpace(cgcx.default_address_space));
-        for func in cx.get_functions() {
-            let offload_kernel = "offload-kernel";
-            if !attributes::has_string_attr(func, offload_kernel) {
-                continue;
-            }
-            match handle_offload(&cx, func) {
-                Some(new_fn) => attributes::remove_string_attr_from_llfn(new_fn, offload_kernel),
-                None => attributes::remove_string_attr_from_llfn(func, offload_kernel),
-            }
-        }
-    }
 
     let mut llvm_profiler = prof
         .llvm_recording_enabled()

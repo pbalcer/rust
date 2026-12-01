@@ -87,7 +87,40 @@ pub(crate) fn expand_kernel(
     let span = ecx.with_def_site_ctxt(expand_span);
 
     // device function
-    let mut device_fn = ecx.item_fn(sig.clone(), ident, generics.clone(), body);
+    //
+    // The kernel takes its parameters as a single tuple, passed by value. Offload runtimes build
+    // that tuple on the host (from the host item's signature, see `core::offload::kernel_of`) and
+    // pass it to the driver as one argument, like SYCL does with the kernel object.
+    let mut device_sig = sig.clone();
+    let device_body = if device_sig.decl.inputs.is_empty() {
+        body
+    } else {
+        let params = std::mem::take(&mut device_sig.decl.inputs);
+        let args = Ident::new(sym::offload_args, span);
+        let tys = params.iter().map(|p| p.ty.clone()).collect();
+        let pats = params.into_iter().map(|p| *p.pat).collect();
+        device_sig.decl.inputs =
+            thin_vec![ecx.param(span, args.name, ecx.ty(span, ast::TyKind::Tup(tys)))];
+        let unpack = ecx.stmt_local(
+            Box::new(ast::Local {
+                super_: None,
+                pat: Box::new(ecx.pat_tuple(span, pats)),
+                ty: None,
+                id: ast::DUMMY_NODE_ID,
+                kind: ast::LocalKind::Init(ecx.expr_ident(span, args)),
+                span,
+                colon_sp: None,
+                attrs: ast::AttrVec::new(),
+                tokens: None,
+            }),
+            span,
+        );
+        body.map(|mut b| {
+            b.stmts.insert(0, unpack);
+            b
+        })
+    };
+    let mut device_fn = ecx.item_fn(device_sig, ident, generics.clone(), device_body);
 
     let extern_gpu_kernel = ast::Extern::from_abi(
         Some(ast::StrLit {
@@ -111,9 +144,43 @@ pub(crate) fn expand_kernel(
         span,
     );
 
+    // allow(improper_ctypes_definitions, improper_gpu_kernel_arg): the parameter tuple has a Rust
+    // layout on purpose; host and device agree on it.
+    let allow_tokens = [sym::improper_ctypes_definitions, sym::improper_gpu_kernel_arg]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, lint)| {
+            let comma = (i > 0).then(|| {
+                TokenTree::Token(Token::new(TokenKind::Comma, span), Spacing::Alone)
+            });
+            comma.into_iter().chain([TokenTree::Token(
+                Token::new(TokenKind::Ident(lint, IdentKind::Normal), span),
+                Spacing::Alone,
+            )])
+        })
+        .collect::<Vec<_>>();
+    let allow_item = ast::AttrItem {
+        unsafety: ast::Safety::Default,
+        path: ast::Path::from_ident(Ident::with_dummy_span(sym::allow)),
+        args: ast::AttrArgs::Delimited(ast::DelimArgs {
+            dspan: DelimSpan::from_single(span),
+            delim: Delimiter::Parenthesis,
+            tokens: TokenStream::from_iter(allow_tokens),
+        }),
+        span: DUMMY_SP,
+    };
+    let allow_attr = outer_normal_attr(
+        &Box::new(ast::NormalAttr { item: allow_item, tokens: None }),
+        ecx.sess.psess.attr_id_generator.mk_attr_id(),
+        span,
+    );
+
     let device_item = {
-        let mut device_item_ecx =
-            ecx.item(span, thin_vec![rustc_offload_kernel.clone()], ast::ItemKind::Fn(device_fn));
+        let mut device_item_ecx = ecx.item(
+            span,
+            thin_vec![rustc_offload_kernel.clone(), allow_attr],
+            ast::ItemKind::Fn(device_fn),
+        );
         device_item_ecx.vis = vis.clone();
 
         match &item {

@@ -3332,6 +3332,14 @@ pub const fn offload<F, T: crate::marker::Tuple, R>(
 #[rustc_intrinsic]
 pub const fn offload_get_num_devices() -> i32;
 
+/// Returns the NUL-terminated symbol name of the device kernel for the `#[offload_kernel]`
+/// function item `f`, as found in the device image.
+///
+/// Use [`crate::offload::kernel_of`] instead of calling this directly.
+#[rustc_nounwind]
+#[rustc_intrinsic]
+pub fn offload_kernel_name<F>(f: F) -> &'static [u8];
+
 /// Inform Miri that a given pointer definitely has a certain alignment.
 #[cfg(miri)]
 #[rustc_allow_const_fn_unstable(const_eval_select)]

@@ -73,13 +73,9 @@ pub(crate) struct RustOffloadComponentMissing {
 
 #[derive(Diagnostic)]
 #[diag(
-    "using the offload feature requires -Z offload=<Device or Host=/absolute/path/to/<crate>.ptx or <crate>.elf>"
+    "the `offload` intrinsics are not lowered by the compiler; launch kernels with an offload runtime library, using `core::offload::kernel_of`"
 )]
-pub(crate) struct OffloadWithoutEnable;
-
-#[derive(Diagnostic)]
-#[diag("using the offload feature requires -C lto=fat")]
-pub(crate) struct OffloadWithoutFatLTO;
+pub(crate) struct OffloadNeedsRuntime;
 
 #[derive(Diagnostic)]
 #[diag(

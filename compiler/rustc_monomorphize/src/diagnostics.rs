@@ -65,6 +65,18 @@ pub(crate) struct OffloadManifestReadError {
 }
 
 #[derive(Diagnostic)]
+#[diag("the parameters of offload kernel `{$kernel}` are laid out differently on the host and the device")]
+#[note("host (size, align, field offsets): {$host}")]
+#[note("device (size, align, field offsets): {$device}")]
+pub(crate) struct OffloadArgsLayoutMismatch {
+    #[primary_span]
+    pub span: Span,
+    pub kernel: String,
+    pub host: String,
+    pub device: String,
+}
+
+#[derive(Diagnostic)]
 #[diag("generic offload kernel `{$def_path}` is not instantiated")]
 #[help(
     "with `-Zoffload=Device` (without a manifest), generic kernels are only discovered via \

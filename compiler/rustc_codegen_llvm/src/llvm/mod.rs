@@ -49,10 +49,6 @@ pub(crate) fn HasStringAttribute<'ll>(llfn: Value<'ll>, name: &str) -> bool {
     unsafe { LLVMRustHasFnAttribute(llfn, name.as_ptr(), name.len()) }
 }
 
-pub(crate) fn RemoveStringAttrFromFn<'ll>(llfn: Value<'ll>, name: &str) {
-    unsafe { LLVMRustRemoveFnAttribute(llfn, name.as_ptr(), name.len()) }
-}
-
 pub(crate) fn AddCallSiteAttributes<'ll>(
     callsite: Value<'ll>,
     idx: AttributePlace,

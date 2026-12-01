@@ -986,7 +986,6 @@ unsafe extern "C" {
 
     pub(crate) fn LLVMGetElementType<'ll>(Ty: Type<'ll>) -> Type<'ll>;
     pub(crate) fn LLVMGetVectorSize<'ll>(VectorTy: Type<'ll>) -> c_uint;
-    pub(crate) fn LLVMGetArrayLength2<'ll>(ArrayTy: Type<'ll>) -> u64;
 
     // Operations on other types
     pub(crate) fn LLVMVoidTypeInContext<'ll>(C: Context<'ll>) -> Type<'ll>;
@@ -1169,12 +1168,6 @@ unsafe extern "C" {
 
     // Operations on functions
     pub(crate) fn LLVMSetFunctionCallConv<'ll>(Fn: Value<'ll>, CC: c_uint);
-    pub(crate) fn LLVMAddFunction<'ll>(
-        Mod: Module<'ll>,
-        Name: *const c_char,
-        FunctionTy: FunctionSignature<'ll>,
-    ) -> Value<'ll>;
-    pub(crate) fn LLVMDeleteFunction<'ll>(Fn: Value<'ll>);
     pub(crate) fn LLVMGetOrInsertFunction<'ll>(
         M: Module<'ll>,
         Name: *const c_uchar, // See "PTR_LEN_STR".
@@ -2613,7 +2606,6 @@ unsafe extern "C" {
 
     pub(crate) fn LLVMRustSetDataLayoutFromTargetMachine<'ll>(M: Module<'ll>, TM: &TargetMachine);
 
-    pub(crate) fn LLVMRustPositionBuilderPastAllocas<'ll>(B: &Builder<'ll>, Fn: Value<'ll>);
     pub(crate) fn LLVMRustPositionBuilderAtStart<'a>(B: &Builder<'a>, BB: &'a BasicBlock);
 
     pub(crate) fn LLVMRustSetModulePICLevel<'ll>(M: Module<'ll>);

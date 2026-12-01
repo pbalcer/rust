@@ -2,10 +2,8 @@ use std::ffi::{CStr, c_char};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use super::ffi::{Module, Value};
+use super::ffi::Module;
 
-type LLVMRustOffloadMapperFn =
-    for<'ll> unsafe extern "C" fn(Value<'ll>, Value<'ll>, *const Value<'ll>);
 type LLVMRustOffloadWrapImagesFn =
     for<'ll> unsafe extern "C" fn(Module<'ll>, *const c_char) -> bool;
 
@@ -15,7 +13,6 @@ use rustc_session::filesearch;
 use crate::llvm;
 
 pub(crate) struct RustOffloadWrapper {
-    LLVMRustOffloadMapper: LLVMRustOffloadMapperFn,
     LLVMRustOffloadWrapImages: LLVMRustOffloadWrapImagesFn,
     // Keep the dynamic library loaded while the function pointers are used.
     _lib: libloading::Library,
@@ -51,15 +48,6 @@ impl RustOffloadWrapper {
             .expect("RustOffloadWrapper not initialized. Call get_or_init with sysroot first.")
     }
 
-    pub(crate) unsafe fn llvm_rust_offload_wrapper<'ll>(
-        &self,
-        v1: Value<'ll>,
-        v2: Value<'ll>,
-        vs: &[Value<'ll>],
-    ) {
-        unsafe { (self.LLVMRustOffloadMapper)(v1, v2, vs.as_ptr()) }
-    }
-
     pub(crate) unsafe fn llvm_rust_offload_wrap_images<'ll>(
         &self,
         host_m: Module<'ll>,
@@ -74,13 +62,10 @@ impl RustOffloadWrapper {
         let rust_offload_path = Self::get_offload_path(sysroot)?;
         let lib = unsafe { libloading::Library::new(rust_offload_path)? };
 
-        let llvm_rust_offload_wrapper =
-            *unsafe { lib.get::<LLVMRustOffloadMapperFn>(b"LLVMRustOffloadMapper\0")? };
         let llvm_rust_offload_wrap_images =
             *unsafe { lib.get::<LLVMRustOffloadWrapImagesFn>(b"LLVMRustOffloadWrapImages\0")? };
 
         Ok(Self {
-            LLVMRustOffloadMapper: llvm_rust_offload_wrapper,
             LLVMRustOffloadWrapImages: llvm_rust_offload_wrap_images,
             _lib: lib,
         })

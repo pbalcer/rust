@@ -21,7 +21,6 @@ use rustc_lint_defs::builtin::DEPRECATED_LLVM_INTRINSIC;
 use rustc_middle::mir::interpret::{AllocId, Allocation, ErrorHandled, GlobalAlloc, alloc_range};
 use rustc_middle::mir::{self, BinOp};
 use rustc_middle::ty::layout::{FnAbiOf, HasTyCtxt, HasTypingEnv, LayoutOf, TyAndLayout};
-use rustc_middle::ty::offload_meta::OffloadMetadata;
 use rustc_middle::ty::{self, GenericArgs, Instance, Intrinsic, SimdAlign, Ty, TyCtxt};
 use rustc_session::diagnostics::feature_err;
 use rustc_span::{ErrorGuaranteed, Span, Symbol, bug, span_bug, sym};
@@ -36,12 +35,11 @@ use tracing::debug;
 use crate::abi::FnAbiLlvmExt;
 use crate::builder::Builder;
 use crate::builder::autodiff::{adjust_activity_to_abi, generate_enzyme_call};
-use crate::builder::gpu_offload::{self, OffloadKernelDims, declare_num_devices};
 use crate::context::CodegenCx;
 use crate::declare::declare_raw_fn;
 use crate::diagnostics::{
     AutoDiffWithoutEnable, AutoDiffWithoutLto, IntrinsicSignatureMismatch, IntrinsicWrongArch,
-    OffloadWithoutEnable, OffloadWithoutFatLTO, UnknownIntrinsic,
+    OffloadNeedsRuntime, UnknownIntrinsic,
 };
 use crate::intrinsic::ty::typetree::fnc_typetrees;
 use crate::llvm::{
@@ -128,26 +126,19 @@ impl<'ll, 'tcx> Builder<'_, 'll, 'tcx> {
             sym::autodiff => {
                 return codegen_autodiff(self, instance, args, result_layout, result_place);
             }
-            sym::offload => {
-                if tcx.sess.opts.unstable_opts.offload.is_empty() {
-                    let _ = tcx.dcx().emit_err(OffloadWithoutEnable);
-                }
-
-                if tcx.sess.lto() != rustc_session::config::Lto::Fat {
-                    let _ = tcx.dcx().emit_err(OffloadWithoutFatLTO);
-                }
-
-                codegen_offload(self, tcx, instance, args);
-                // offload *has* a return type, but somehow works without mentioning the place
-                return IntrinsicResult::WroteIntoPlace;
+            // Launching kernels is up to offload runtime libraries, see `core::offload::Kernel`.
+            sym::offload | sym::offload_get_num_devices => {
+                tcx.dcx().emit_fatal(OffloadNeedsRuntime);
             }
-            sym::offload_get_num_devices => {
-                let (fn_decl, fn_ty) = declare_num_devices(self.cx);
-
-                let llval =
-                    self.call(fn_ty, None, None, fn_decl, ReturnSlot::Direct, &[], None, None);
-
-                return IntrinsicResult::Operand(OperandValue::Immediate(llval));
+            sym::offload_kernel_name => {
+                let ty::FnDef(def_id, params) = *fn_args.type_at(0).kind() else {
+                    bug!("offload_kernel_name expects a function item");
+                };
+                let kernel =
+                    Instance::expect_resolve(tcx, self.typing_env(), def_id, params.no_bound_vars().unwrap(), span);
+                let name = format!("{}\0", mangle_offload_export(tcx, kernel));
+                let (ptr, len) = self.const_str(&name);
+                return IntrinsicResult::Operand(OperandValue::Pair(ptr, len));
             }
             sym::is_val_statically_known => {
                 if let OperandValue::Immediate(imm) = args[0].val {
@@ -1938,91 +1929,6 @@ fn codegen_autodiff<'ll, 'tcx>(
         result_place,
         fnc_tree,
     )
-}
-
-// Generates the LLVM code to offload a Rust function to a target device (e.g., GPU).
-// For each kernel call, it generates the necessary globals (including metadata such as
-// size and pass mode), manages memory mapping to and from the device, handles all
-// data transfers, and launches the kernel on the target device.
-fn codegen_offload<'ll, 'tcx>(
-    bx: &mut Builder<'_, 'll, 'tcx>,
-    tcx: TyCtxt<'tcx>,
-    instance: ty::Instance<'tcx>,
-    args: &[OperandRef<'tcx, Value<'ll>>],
-) {
-    let cx = bx.cx;
-    let fn_args = instance.args;
-
-    let (target_id, target_args) = match fn_args.into_type_list(tcx)[0].kind() {
-        ty::FnDef(def_id, params) => (def_id, params.no_bound_vars().unwrap()),
-        _ => bug!("invalid offload intrinsic arg"),
-    };
-
-    let fn_target = match Instance::try_resolve(tcx, cx.typing_env(), *target_id, target_args) {
-        Ok(Some(instance)) => instance,
-        Ok(None) => bug!(
-            "could not resolve ({:?}, {:?}) to a specific offload instance",
-            target_id,
-            target_args
-        ),
-        Err(_) => {
-            // An error has already been emitted
-            return;
-        }
-    };
-
-    let offload_dims = OffloadKernelDims::from_operands(bx, &args[1], &args[2]);
-    let dyn_cache = match args[3].val {
-        OperandValue::Immediate(val) => val,
-        _ => panic!("unparsable"),
-    };
-    let device_id = match args[4].val {
-        OperandValue::Immediate(val) => val,
-        _ => panic!("unparsable"),
-    };
-    let args = get_args_from_tuple(bx, args[5], fn_target);
-    let target_symbol = mangle_offload_export(tcx, fn_target);
-
-    let sig = tcx.fn_sig(fn_target.def_id()).instantiate(tcx, fn_target.args).skip_norm_wip();
-    let sig = tcx.instantiate_bound_regions_with_erased(sig);
-    let inputs = sig.inputs();
-
-    let fn_abi = cx.fn_abi_of_instance(fn_target, ty::List::empty());
-
-    let mut metadata = Vec::new();
-    let mut types = Vec::new();
-
-    for (i, arg_abi) in fn_abi.args.iter().enumerate() {
-        let ty = inputs[i];
-        let decomposed = OffloadMetadata::handle_abi(cx, tcx, ty, arg_abi);
-
-        for (meta, entry_ty) in decomposed {
-            metadata.push(meta);
-            types.push(bx.cx.layout_of(entry_ty).llvm_type(bx.cx));
-        }
-    }
-
-    let offload_globals_ref = cx.offload_globals.borrow();
-    let offload_globals = match offload_globals_ref.as_ref() {
-        Some(globals) => globals,
-        None => {
-            // Offload is not initialized, cannot continue
-            return;
-        }
-    };
-    let offload_data =
-        gpu_offload::gen_define_handling(cx, &metadata, target_symbol, offload_globals);
-    gpu_offload::gen_call_handling(
-        bx,
-        &offload_data,
-        &args,
-        &types,
-        &metadata,
-        offload_globals,
-        &offload_dims,
-        dyn_cache,
-        device_id,
-    );
 }
 
 fn get_args_from_tuple<'ll, 'tcx>(

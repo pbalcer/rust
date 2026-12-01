@@ -869,7 +869,8 @@ impl<'a, 'tcx> MirVisitor<'tcx> for MirUsedCollector<'a, 'tcx> {
                 );
 
                 if let ty::FnDef(def_id, _) = *callee_ty.kind()
-                    && self.tcx.is_rustc_intrinsic(def_id, rustc_span::sym::offload)
+                    && (self.tcx.is_rustc_intrinsic(def_id, rustc_span::sym::offload)
+                        || self.tcx.is_rustc_intrinsic(def_id, rustc_span::sym::offload_kernel_name))
                     && let Some(kernel) = args.first()
                 {
                     let kernel_ty = kernel.node.ty(self.body, self.tcx);
@@ -1505,7 +1506,16 @@ fn collect_roots(tcx: TyCtxt<'_>, mode: MonoItemCollectionStrategy) -> Vec<MonoI
         tcx.sess.file_depinfo.borrow_mut().insert(Symbol::intern(manifest_path));
         match crate::offload::manifest::read_manifest(std::path::Path::new(manifest_path), tcx) {
             Ok(instances) => {
-                for instance in instances {
+                for (instance, host_layout) in instances {
+                    let device_layout = crate::offload::manifest::kernel_args_layout(tcx, instance);
+                    if host_layout != device_layout {
+                        tcx.dcx().emit_err(crate::diagnostics::OffloadArgsLayoutMismatch {
+                            span: tcx.def_span(instance.def_id()),
+                            kernel: tcx.def_path_str(instance.def_id()),
+                            host: format!("{host_layout:?}"),
+                            device: format!("{device_layout:?}"),
+                        });
+                    }
                     if tcx.should_codegen_locally(instance) {
                         roots.push(dummy_spanned(MonoItem::Fn(instance)));
                     }

@@ -6,8 +6,8 @@
 //@[pass] compile-flags: -Zunstable-options -Zoffload=Device -Clto=fat --emit=metadata
 //@[fail] compile-flags: -Clto=thin
 
-//[fail]~? ERROR: using the offload feature requires -Z offload=<Device or Host=/absolute/path/to/<crate>.ptx or <crate>.elf>
-//[fail]~? ERROR: using the offload feature requires -C lto=fat
+// Launching kernels is up to offload runtime libraries, so codegen rejects the `offload` intrinsic.
+//[fail]~? ERROR: the `offload` intrinsics are not lowered by the compiler
 
 #![feature(gpu_offload)]
 

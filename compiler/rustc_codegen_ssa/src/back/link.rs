@@ -3060,11 +3060,6 @@ fn linker_with_args(
         link_output_kind,
     );
 
-    if sess.opts.unstable_opts.offload.iter().any(|o| matches!(o, config::Offload::Host(_))) {
-        cmd.link_dylib_by_name("LLVMOffload", false, true);
-        cmd.link_arg("-rpath");
-        cmd.link_arg(std::path::absolute(&*sess.target_tlib_path.dir).unwrap());
-    }
 
     // Upstream rust crates and their non-dynamic native libraries.
     add_upstream_rust_crates(

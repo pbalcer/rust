@@ -339,7 +339,6 @@ pub struct CodegenContext {
     pub split_debuginfo: rustc_target::spec::SplitDebuginfo,
     pub split_dwarf_kind: rustc_session::config::SplitDwarfKind,
     pub pointer_size: Size,
-    pub default_address_space: u32,
     pub rust_eh_personality_symbol: String,
 
     /// LLVM optimizations for which we want to print remarks.
@@ -1282,7 +1281,6 @@ fn start_executing_work<B: WriteBackendMethods>(
         split_dwarf_kind: tcx.sess.opts.unstable_opts.split_dwarf_kind,
         parallel,
         pointer_size: tcx.data_layout.pointer_size(),
-        default_address_space: tcx.data_layout.default_address_space.0,
     };
 
     // This is the "main loop" of parallel work happening for parallel codegen.
