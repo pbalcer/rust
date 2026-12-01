@@ -132,6 +132,14 @@ pub fn exit(code: i32) -> ! {
         any(target_family = "unix", target_os = "wasi") => unsafe {
             libc::exit(code as crate::ffi::c_int)
         },
+        // LLVM's GPU libc forwards `exit` to the host process over RPC.
+        target_os = "cuda" => unsafe {
+            #[link(name = "c")]
+            unsafe extern "C" {
+                fn exit(status: crate::ffi::c_int) -> !;
+            }
+            exit(code as crate::ffi::c_int)
+        },
         target_os = "vexos" => {
             let _ = code;
 

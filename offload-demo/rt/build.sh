@@ -1,9 +1,9 @@
 #!/bin/bash
-# Usage: ./build.sh sync|async spirv|nvptx [sm_XX]
+# Usage: ./build.sh sync|async|std spirv|nvptx [sm_XX]   (std: nvptx only)
 # Builds the offload_rt runtime crate, then the three std::offload passes of demo_<sync|async>.rs.
 set -euo pipefail
-DEMO=${1:?usage: build.sh sync|async spirv|nvptx [sm_XX]}
-KIND=${2:?usage: build.sh sync|async spirv|nvptx [sm_XX]}
+DEMO=${1:?usage: build.sh sync|async|std spirv|nvptx [sm_XX]}
+KIND=${2:?usage: build.sh sync|async|std spirv|nvptx [sm_XX]}
 STAGE1=${STAGE1:-$(cd "$(dirname "$0")/../.." && pwd)/build/host/stage1}
 RUSTC=${RUSTC:-$STAGE1/bin/rustc}
 HOSTLIB=$STAGE1/lib/rustlib/x86_64-unknown-linux-gnu/lib   # libLLVMOffload.so

@@ -1818,6 +1818,12 @@ impl<'a> Linker for LlbcLinker<'a> {
     ) {
     }
 
+    fn link_dylib_by_name(&mut self, name: &str, _verbatim: bool, _as_needed: bool) {
+        // Native libraries of GPU targets (e.g. LLVM's GPU libc) are bitcode; the linker looks up
+        // `lib<name>.bc` or `lib<name>.a` in its library directories.
+        self.link_args(&["-l", name]);
+    }
+
     fn link_staticlib_by_name(&mut self, _name: &str, _verbatim: bool, _whole_archive: bool) {
         panic!("staticlibs not supported")
     }

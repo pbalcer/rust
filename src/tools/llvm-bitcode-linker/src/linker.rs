@@ -57,6 +57,10 @@ impl Session {
         self.symbols.extend(symbols);
     }
 
+    /// Symbols the offload runtime looks up in the device image, if a linked library defines
+    /// them: LLVM's GPU libc's RPC client, through which the host serves e.g. `printf`.
+    const RUNTIME_SYMBOLS: &[&str] = &["__llvm_rpc_client"];
+
     /// Reads every file that was added to the session and link them without optimization.
     ///
     /// The resulting artifact will be written to a file that can later be read to perform
@@ -93,7 +97,12 @@ impl Session {
 
         // We add an internalize pass as the rust compiler as we require exported symbols to be explicitly marked
         passes.push_str(",internalize,globaldce");
-        let symbol_file_content = self.symbols.iter().fold(String::new(), |s, x| s + &x + "\n");
+        let symbol_file_content = self
+            .symbols
+            .iter()
+            .map(String::as_str)
+            .chain(Self::RUNTIME_SYMBOLS.iter().copied())
+            .fold(String::new(), |s, x| s + x + "\n");
         std::fs::write(&self.sym_path, symbol_file_content)
             .context(format!("Failed to write symbol file: {}", self.sym_path.display()))?;
 

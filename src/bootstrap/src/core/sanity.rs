@@ -340,10 +340,9 @@ than building it.
             }
         }
 
-        if (target.contains("-none-") || target.contains("nvptx"))
-            && sess.no_std(*target) == Some(false)
-        {
-            panic!("All the *-none-* and nvptx* targets are no-std targets")
+        // nvptx64 has an experimental `std` on top of LLVM's GPU libc.
+        if target.contains("-none-") && sess.no_std(*target) == Some(false) {
+            panic!("All the *-none-* targets are no-std targets")
         }
 
         // skip check for cross-targets

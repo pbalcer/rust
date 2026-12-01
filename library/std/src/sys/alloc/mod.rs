@@ -40,6 +40,7 @@ const MIN_ALIGN: usize = if cfg!(any(
     target_arch = "sparc64",
     target_arch = "riscv64",
     target_arch = "wasm64",
+    target_arch = "nvptx64",
 )) {
     16
 } else {
@@ -107,6 +108,10 @@ cfg_select! {
     target_os = "zkvm" => {
         mod zkvm;
         use zkvm as imp;
+    }
+    target_os = "cuda" => {
+        mod cuda;
+        use cuda as imp;
     }
 }
 

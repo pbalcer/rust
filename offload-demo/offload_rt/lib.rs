@@ -268,6 +268,13 @@ pub struct Device(Arc<DeviceImpl>);
 impl Device {
     /// All devices that can run the kernels embedded in this binary.
     pub fn get_devices() -> Result<Vec<Device>> {
+        // Device code using `std` (formatting, hash maps, ...) needs more than the default
+        // per-thread stack of e.g. CUDA (1 KiB). liboffload reads this when it is initialized.
+        if std::env::var_os("LIBOMPTARGET_STACK_SIZE").is_none() {
+            // SAFETY: called before liboffload starts any threads; the demo is single-threaded
+            // at this point. FIXME: a liboffload API to set device limits.
+            unsafe { std::env::set_var("LIBOMPTARGET_STACK_SIZE", "8192") };
+        }
         // SAFETY: plain liboffload calls; the callback only pushes to the vector it's given.
         unsafe {
             check(ffi::olInit(null()))?;

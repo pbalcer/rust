@@ -21,6 +21,10 @@ pub struct Args {
     #[arg(short = 'L')]
     input_dir: Vec<PathBuf>,
 
+    /// Libraries to link, found as `lib<name>.bc` or `lib<name>.a` in the input directories
+    #[arg(short = 'l')]
+    library: Vec<String>,
+
     /// Target triple for which the code is compiled
     #[arg(long)]
     target: Target,
@@ -77,6 +81,17 @@ fn main() -> anyhow::Result<()> {
 
     for rlib in args.files {
         linker.add_file(rlib);
+    }
+
+    for name in &args.library {
+        let candidates = [format!("lib{name}.bc"), format!("lib{name}.a")];
+        let found = args
+            .input_dir
+            .iter()
+            .flat_map(|dir| candidates.iter().map(move |c| dir.join(c)))
+            .find(|path| path.is_file())
+            .ok_or_else(|| anyhow!("library `{name}` not found in {:?}", args.input_dir))?;
+        linker.add_file(found);
     }
 
     let hint = if max_tracing_level < LevelFilter::ERROR {

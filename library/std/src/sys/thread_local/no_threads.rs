@@ -15,6 +15,11 @@ use crate::ptr;
     // Trusty is "target_has_threads" because it needs atomics for shared-memory IPC, but processes
     // can't spawn threads.
     not(target_os = "trusty"),
+    // GPUs have threads but no thread-local storage. All GPU threads share one copy of each thread
+    // local, which is only sound as long as they don't access it concurrently (e.g. std's panic
+    // count, since panics abort).
+    // FIXME(offload): per-thread storage, or reject `thread_local!` on GPUs.
+    not(target_os = "cuda"),
 ))]
 compile_error!("Using no_threads implementation on a target with threads");
 

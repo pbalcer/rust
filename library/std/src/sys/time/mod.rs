@@ -14,6 +14,10 @@ cfg_select! {
         mod uefi;
         use uefi as imp;
     }
+    target_os = "cuda" => {
+        mod cuda;
+        use cuda as imp;
+    }
     any(target_os = "hermit", target_os = "teeos", target_family = "unix", target_os = "wasi") => {
         mod unix;
         use unix as imp;
