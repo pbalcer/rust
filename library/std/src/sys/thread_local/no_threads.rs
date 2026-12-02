@@ -19,7 +19,7 @@ use crate::ptr;
     // local, which is only sound as long as they don't access it concurrently (e.g. std's panic
     // count, since panics abort).
     // FIXME(offload): per-thread storage, or reject `thread_local!` on GPUs.
-    not(target_os = "cuda"),
+    not(gpu_libc),
 ))]
 compile_error!("Using no_threads implementation on a target with threads");
 

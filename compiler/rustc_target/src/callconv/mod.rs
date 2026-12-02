@@ -846,6 +846,7 @@ impl<'a, Ty> FnAbi<'a, Ty> {
             Arch::LoongArch32 | Arch::LoongArch64 => loongarch::compute_rust_abi_info(cx, self),
             Arch::AArch64 => aarch64::compute_rust_abi_info(cx, self),
             Arch::Bpf => bpf::compute_rust_abi_info(self),
+            Arch::SpirV => spirv::compute_rust_abi_info(cx, self),
             _ => {}
         };
 

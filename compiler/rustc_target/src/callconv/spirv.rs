@@ -1,6 +1,6 @@
-use rustc_abi::{AddressSpace, CanonAbi, HasDataLayout, TyAbiInterface};
+use rustc_abi::{AddressSpace, BackendRepr, CanonAbi, HasDataLayout, Reg, TyAbiInterface};
 
-use crate::callconv::{ArgAbi, ComputeCallConv};
+use crate::callconv::{ArgAbi, ComputeCallConv, FnAbi, PassMode};
 
 fn classify<'a, Ty, C>(cx: &C, arg: &mut ArgAbi<'a, Ty>)
 where
@@ -68,6 +68,31 @@ where
         if let super::PassMode::Indirect { ref mut address_space, .. } = arg.mode {
             // `Function` storage class.
             *address_space = Some(AddressSpace::ZERO);
+        }
+    }
+}
+
+/// Adjustments for the Rust ABI on SPIR-V: Intel's GPU compiler miscompiles `OpTypeBool`
+/// parameters and results of (stack-)called functions, so `bool`s cross function boundaries as
+/// `i8`. A scalar pair containing a `bool` is passed indirectly instead.
+pub(crate) fn compute_rust_abi_info<'a, Ty, C>(_cx: &C, fn_abi: &mut FnAbi<'a, Ty>)
+where
+    Ty: TyAbiInterface<'a, C> + Copy,
+    C: HasDataLayout,
+{
+    let fixup = |arg: &mut ArgAbi<'a, Ty>| match (&arg.mode, arg.layout.backend_repr) {
+        (PassMode::Direct(_), BackendRepr::Scalar(s)) if s.is_bool() => arg.cast_to(Reg::i8()),
+        (PassMode::Pair(..), BackendRepr::ScalarPair { a, b, .. }) if a.is_bool() || b.is_bool() => {
+            arg.make_indirect()
+        }
+        _ => {}
+    };
+    if !fn_abi.ret.is_ignore() {
+        fixup(&mut fn_abi.ret);
+    }
+    for arg in fn_abi.args.iter_mut() {
+        if !arg.is_ignore() {
+            fixup(arg);
         }
     }
 }

@@ -1595,6 +1595,7 @@ supported_targets! {
 
     ("nvptx64-nvidia-cuda", nvptx64_nvidia_cuda),
     ("spirv64-unknown-unknown", spirv64_unknown_unknown),
+    ("spirv64-intel-unknown", spirv64_intel_unknown),
 
     ("amdgcn-amd-amdhsa", amdgcn_amd_amdhsa),
 

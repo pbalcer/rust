@@ -45,9 +45,9 @@ cfg_select! {
         mod zkvm;
         pub use zkvm::*;
     }
-    target_os = "cuda" => {
-        mod cuda;
-        pub use cuda::*;
+    gpu_libc => {
+        mod gpu_libc;
+        pub use gpu_libc::*;
     }
     _ => {
         mod unsupported;

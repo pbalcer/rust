@@ -800,29 +800,54 @@ impl Write for Stdout {
     }
 }
 
+impl Stdout {
+    /// Runs `f` with the lock held. On GPUs, the lanes of a SIMD group need not make independent
+    /// progress, so a lane waiting in `lock()` for another lane of its group may never let that
+    /// lane reach the unlock. Instead, all lanes loop until each one has run `f` with the lock
+    /// held, so the lock holder unlocks inside the loop.
+    fn with_lock<R>(&self, f: impl FnOnce(&mut StdoutLock<'static>) -> R) -> R {
+        #[cfg(gpu_libc)]
+        {
+            let mut f = Some(f);
+            let mut result = None;
+            while crate::sys::thread::gpu::any_lane(result.is_none()) {
+                if result.is_none() {
+                    match self.inner.try_lock() {
+                        Some(inner) => result = f.take().map(|f| f(&mut StdoutLock { inner })),
+                        None => crate::hint::spin_loop(),
+                    }
+                }
+            }
+            result.unwrap()
+        }
+        #[cfg(not(gpu_libc))]
+        f(&mut self.lock())
+    }
+}
+
 #[stable(feature = "write_mt", since = "1.48.0")]
 impl Write for &Stdout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.lock().write(buf)
+        self.with_lock(|l| l.write(buf))
     }
     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-        self.lock().write_vectored(bufs)
+        self.with_lock(|l| l.write_vectored(bufs))
     }
     #[inline]
     fn is_write_vectored(&self) -> bool {
-        self.lock().is_write_vectored()
+        self.with_lock(|l| l.is_write_vectored())
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.lock().flush()
+        self.with_lock(|l| l.flush())
     }
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
-        self.lock().write_all(buf)
+        self.with_lock(|l| l.write_all(buf))
     }
     fn write_all_vectored(&mut self, bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
-        self.lock().write_all_vectored(bufs)
+        self.with_lock(|l| l.write_all_vectored(bufs))
     }
     fn write_fmt(&mut self, args: fmt::Arguments<'_>) -> io::Result<()> {
-        self.lock().write_fmt(args)
+        self.with_lock(|l| l.write_fmt(args))
     }
 }
 
@@ -1029,29 +1054,54 @@ impl Write for Stderr {
     }
 }
 
+impl Stderr {
+    /// Runs `f` with the lock held. On GPUs, the lanes of a SIMD group need not make independent
+    /// progress, so a lane waiting in `lock()` for another lane of its group may never let that
+    /// lane reach the unlock. Instead, all lanes loop until each one has run `f` with the lock
+    /// held, so the lock holder unlocks inside the loop.
+    fn with_lock<R>(&self, f: impl FnOnce(&mut StderrLock<'static>) -> R) -> R {
+        #[cfg(gpu_libc)]
+        {
+            let mut f = Some(f);
+            let mut result = None;
+            while crate::sys::thread::gpu::any_lane(result.is_none()) {
+                if result.is_none() {
+                    match self.inner.try_lock() {
+                        Some(inner) => result = f.take().map(|f| f(&mut StderrLock { inner })),
+                        None => crate::hint::spin_loop(),
+                    }
+                }
+            }
+            result.unwrap()
+        }
+        #[cfg(not(gpu_libc))]
+        f(&mut self.lock())
+    }
+}
+
 #[stable(feature = "write_mt", since = "1.48.0")]
 impl Write for &Stderr {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.lock().write(buf)
+        self.with_lock(|l| l.write(buf))
     }
     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-        self.lock().write_vectored(bufs)
+        self.with_lock(|l| l.write_vectored(bufs))
     }
     #[inline]
     fn is_write_vectored(&self) -> bool {
-        self.lock().is_write_vectored()
+        self.with_lock(|l| l.is_write_vectored())
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.lock().flush()
+        self.with_lock(|l| l.flush())
     }
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
-        self.lock().write_all(buf)
+        self.with_lock(|l| l.write_all(buf))
     }
     fn write_all_vectored(&mut self, bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
-        self.lock().write_all_vectored(bufs)
+        self.with_lock(|l| l.write_all_vectored(bufs))
     }
     fn write_fmt(&mut self, args: fmt::Arguments<'_>) -> io::Result<()> {
-        self.lock().write_fmt(args)
+        self.with_lock(|l| l.write_fmt(args))
     }
 }
 

@@ -1,4 +1,4 @@
-//! Standard output and error on NVPTX, through LLVM's GPU libc, which forwards them to the host
+//! Standard output and error on GPUs, through LLVM's GPU libc, which forwards them to the host
 //! over its RPC interface. Standard input is not supported.
 
 use crate::ffi::c_void;

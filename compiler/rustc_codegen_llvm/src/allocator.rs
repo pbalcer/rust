@@ -1,4 +1,5 @@
 use libc::c_uint;
+use rustc_abi::CanonAbi;
 use rustc_ast::expand::allocator::{
     AllocatorMethod, AllocatorTy, NO_ALLOC_SHIM_IS_UNSTABLE, SpecialAllocatorMethod,
     default_fn_name, global_fn_name,
@@ -10,6 +11,7 @@ use rustc_session::config::DebugInfo;
 use rustc_span::bug;
 use rustc_symbol_mangling::mangle_internal_symbol;
 
+use crate::abi::to_llvm_calling_convention;
 use crate::attributes::llfn_attrs_from_instance;
 use crate::builder::SBuilder;
 use crate::context::SimpleCx;
@@ -117,10 +119,13 @@ fn create_wrapper_function<'ll>(
     attrs: &CodegenFnAttrs,
 ) {
     let ty = cx.type_func(args, output.unwrap_or_else(|| cx.type_void()));
+    // The shims are Rust functions: callers use the target's Rust calling convention (e.g.
+    // `spir_func` on SPIR-V), and a mismatch would make every call undefined behavior.
+    let callconv = to_llvm_calling_convention(tcx.sess, CanonAbi::Rust);
     let llfn = declare_simple_fn(
         cx,
         from_name,
-        llvm::CallConv::CCallConv,
+        callconv,
         llvm::UnnamedAddr::Global,
         llvm::Visibility::from_generic(tcx.sess.default_visibility()),
         ty,
@@ -155,7 +160,7 @@ fn create_wrapper_function<'ll>(
         let callee = declare_simple_fn(
             cx,
             to_name,
-            llvm::CallConv::CCallConv,
+            callconv,
             llvm::UnnamedAddr::Global,
             llvm::Visibility::Hidden,
             ty,
@@ -172,6 +177,7 @@ fn create_wrapper_function<'ll>(
             .map(|(i, _)| llvm::get_param(llfn, i as c_uint))
             .collect::<Vec<_>>();
         let ret = bx.call(ty, callee, &args, None);
+        llvm::SetInstructionCallConv(ret, callconv);
         llvm::LLVMSetTailCall(ret, TRUE);
         if output.is_some() {
             bx.ret(ret);

@@ -22,6 +22,17 @@ pub(super) mod id {
     use super::*;
 
     cfg_select! {
+        gpu_libc => {
+            // The lanes of a GPU kernel share its statics (there are no thread-locals), but must
+            // not share an ID: e.g. a `ReentrantLock` held by one lane would let the others in.
+            pub(super) const CHEAP: bool = true;
+
+            pub(crate) fn get() -> Option<ThreadId> {
+                ThreadId::from_u64(crate::sys::thread::gpu::lane_index() + 1)
+            }
+
+            pub(super) fn set(_id: ThreadId) {}
+        }
         target_thread_local => {
             use crate::cell::Cell;
 

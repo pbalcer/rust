@@ -35,7 +35,7 @@ cfg_select! {
     target_os = "motor" => {
         pub use moto_rt::futex::*;
     }
-    target_os = "cuda" => {
+    gpu_libc => {
         mod gpu;
         pub use gpu::*;
     }

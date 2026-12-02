@@ -939,10 +939,12 @@ impl AbiBuilderMethods for Builder<'_, '_, '_> {
         let param = llvm::get_param(self.llfn(), index as c_uint);
         // SPIR-V kernels take their arguments `byval` in private memory (see the SPIR-V kernel
         // calling convention); Rust code uses Generic pointers.
+        // Function pointers stay in the program address space.
         let ty = self.val_ty(param);
         if self.cx.sess().target.arch == Arch::SpirV
             && self.type_kind(ty) == TypeKind::Pointer
             && ty != self.type_ptr()
+            && ty != self.type_ptr_ext(self.cx.data_layout().instruction_address_space)
         {
             return self.pointercast(param, self.type_ptr());
         }
@@ -960,6 +962,11 @@ fn byval_type<'ll>(cx: &CodegenCx<'ll, '_>, size: Size) -> Type<'ll> {
 /// Determines the appropriate [`llvm::CallConv`] to use for a given function
 /// ABI, for the current target.
 pub(crate) fn to_llvm_calling_convention(sess: &Session, abi: CanonAbi) -> llvm::CallConv {
+    // Like clang, use `spir_func` for all non-kernel SPIR-V functions, so that calls to functions
+    // compiled by clang (e.g. the GPU libc) agree on the calling convention.
+    if sess.target.arch == Arch::SpirV && abi != CanonAbi::GpuKernel {
+        return llvm::SpirFunc;
+    }
     match abi {
         CanonAbi::C | CanonAbi::Rust => llvm::CCallConv,
         CanonAbi::RustCold => llvm::PreserveMost,

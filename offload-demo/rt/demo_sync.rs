@@ -1,10 +1,7 @@
 //! std::offload kernels launched with blocking calls through `offload_rt`: no async executor.
 #![feature(gpu_offload)]
 #![allow(internal_features)]
-#![cfg_attr(target_arch = "nvptx64", feature(stdarch_nvptx, abi_gpu_kernel))]
-#![cfg_attr(target_arch = "spirv", feature(abi_gpu_kernel))]
-#![cfg_attr(any(target_arch = "nvptx64", target_arch = "spirv"), no_std)]
-#![cfg_attr(any(target_arch = "nvptx64", target_arch = "spirv"), no_main)]
+#![cfg_attr(any(target_arch = "nvptx64", target_arch = "spirv"), feature(abi_gpu_kernel, gpu_intrinsics, restricted_std))]
 
 include!("kernels.rs");
 

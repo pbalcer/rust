@@ -167,3 +167,6 @@ pub fn sleep_until(deadline: crate::time::Instant) {
         sleep(delay);
     }
 }
+
+#[cfg(gpu_libc)]
+pub mod gpu;

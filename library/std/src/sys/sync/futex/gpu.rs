@@ -1,12 +1,15 @@
-//! Futexes on GPUs, which have no way to block a thread: waiting spins until the value changes.
+//! Futexes on GPUs, which have no way to block a thread: waiting spins briefly and then returns,
+//! as a spurious wake-up.
 //!
-//! This is enough for the futex-based locks, which always re-check the futex value after waking.
-//! Note that GPU threads in the same warp may not make independent progress (e.g. before NVIDIA
-//! Volta), in which case contending for a lock from within one warp can deadlock.
+//! The lanes of a SIMD group (a warp or sub-group) need not make independent progress (Intel and
+//! AMD GPUs, NVIDIA before Volta): a lane spinning here until another lane of its group changes
+//! the value never lets that lane run. Returning instead keeps the callers' retry loops going, so
+//! e.g. a `Once` initializer that one lane runs inside that loop completes before the others
+//! retry. Guard-based locks (`Mutex::lock`) contended within one group can still deadlock.
 
 use crate::sync::atomic::Atomic;
 use crate::sync::atomic::Ordering::Relaxed;
-use crate::time::{Duration, Instant};
+use crate::time::Duration;
 
 /// An atomic for use as a futex that is at least 32-bits but may be larger
 pub type Futex = Atomic<Primitive>;
@@ -18,14 +21,14 @@ pub type SmallFutex = Atomic<SmallPrimitive>;
 /// Must be the underlying type of SmallFutex
 pub type SmallPrimitive = u32;
 
-/// Waits until the futex no longer holds `expected`, or the timeout elapses.
+/// Spins until the futex no longer holds `expected`, for a bounded time.
 ///
-/// Returns false on timeout, and true in all other cases.
-pub fn futex_wait(futex: &Atomic<u32>, expected: u32, timeout: Option<Duration>) -> bool {
-    let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
-    while futex.load(Relaxed) == expected {
-        if deadline.is_some_and(|d| Instant::now() >= d) {
-            return false;
+/// Always returns true: like a spurious wake-up, an early return is not reported as a timeout,
+/// and the callers, which re-check the futex in a loop, handle their own deadlines.
+pub fn futex_wait(futex: &Atomic<u32>, expected: u32, _timeout: Option<Duration>) -> bool {
+    for _ in 0..64 {
+        if futex.load(Relaxed) != expected {
+            break;
         }
         crate::hint::spin_loop();
     }

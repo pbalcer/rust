@@ -141,6 +141,53 @@ impl Once {
         }
     }
 
+    /// On GPUs, the lanes of a SIMD group need not make independent progress: a lane waiting for
+    /// another lane of its group to finish `f` may never let it run. So all lanes loop until each
+    /// one has seen the `Once` complete (or run `f` itself), and leave the loop together.
+    #[cfg(gpu_libc)]
+    #[cold]
+    #[track_caller]
+    pub fn call(&self, ignore_poisoning: bool, f: &mut dyn FnMut(&public::OnceState)) {
+        let mut done = false;
+        while crate::sys::thread::gpu::any_lane(!done) {
+            if done {
+                continue;
+            }
+            let state = self.state_and_queued.load(Acquire) & STATE_MASK;
+            match state {
+                COMPLETE => done = true,
+                POISONED if !ignore_poisoning => {
+                    // Panic to propagate the poison.
+                    panic!("Once instance has previously been poisoned");
+                }
+                INCOMPLETE | POISONED => {
+                    if self
+                        .state_and_queued
+                        .compare_exchange(state, RUNNING, Acquire, Acquire)
+                        .is_ok()
+                    {
+                        let mut guard = CompletionGuard {
+                            state_and_queued: &self.state_and_queued,
+                            set_state_on_drop_to: POISONED,
+                        };
+                        let f_state = public::OnceState {
+                            inner: OnceState {
+                                poisoned: state == POISONED,
+                                set_state_to: Cell::new(COMPLETE),
+                            },
+                        };
+                        f(&f_state);
+                        guard.set_state_on_drop_to = f_state.inner.set_state_to.get();
+                        drop(guard);
+                        done = true;
+                    }
+                }
+                _ => crate::hint::spin_loop(),
+            }
+        }
+    }
+
+    #[cfg(not(gpu_libc))]
     #[cold]
     #[track_caller]
     pub fn call(&self, ignore_poisoning: bool, f: &mut dyn FnMut(&public::OnceState)) {

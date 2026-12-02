@@ -84,6 +84,15 @@ impl<'ll, 'tcx> CodegenCx<'ll, 'tcx> {
     ) -> llvm::Value<'ll> {
         let fn_abi: &FnAbi<'tcx, Ty<'tcx>> = self.fn_abi_of_instance(instance, ty::List::empty());
         let lldecl = self.declare_fn(symbol_name, fn_abi, Some(instance));
+        // Intel GPUs pick a kernel's subgroup size unless it requires one. The GPU libc's RPC
+        // client and Level Zero's RPC server must agree on it, so require one for every kernel.
+        if self.tcx.sess.target.arch == rustc_target::spec::Arch::SpirV
+            && self.tcx.sess.target.vendor_symbol().as_str() == "intel"
+            && fn_abi.conv == rustc_abi::CanonAbi::GpuKernel
+        {
+            let size = llvm::LLVMValueAsMetadata(self.const_u32(16));
+            self.global_set_metadata_node(lldecl, self.get_md_kind_id("intel_reqd_sub_group_size"), &[size]);
+        }
         llvm::set_linkage(lldecl, base::linkage_to_llvm(linkage));
         base::set_link_section(lldecl, attrs);
         if (linkage == Linkage::LinkOnceODR || linkage == Linkage::WeakODR)

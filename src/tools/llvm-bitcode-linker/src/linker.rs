@@ -151,7 +151,10 @@ impl Session {
         }
 
         // The SPIR-V backend's assembly output is for humans; drivers consume the binary form.
-        if self.target == crate::Target::Spirv64UnknownUnknown {
+        if matches!(
+            self.target,
+            crate::Target::Spirv64UnknownUnknown | crate::Target::Spirv64IntelUnknown
+        ) {
             lcc_command.arg("--filetype=obj");
         }
 

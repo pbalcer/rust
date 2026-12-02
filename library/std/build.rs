@@ -17,6 +17,13 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(no_global_oom_handling)");
 
     println!("cargo:rustc-check-cfg=cfg(restricted_std)");
+
+    // GPU targets whose std is built on LLVM's GPU libc (allocation, stdio and exit over its RPC
+    // interface to the host).
+    println!("cargo:rustc-check-cfg=cfg(gpu_libc)");
+    if target_os == "cuda" || (target_arch == "spirv" && target_vendor == "intel") {
+        println!("cargo:rustc-cfg=gpu_libc");
+    }
     if target_os == "linux"
         || target_os == "android"
         || target_os == "netbsd"

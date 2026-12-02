@@ -1,11 +1,22 @@
-//! Kernels using `std` on the device (NVPTX only): `Vec`, `HashMap`, `String`/`format!`,
-//! `Box<dyn Fn>`, `Instant`, and `println!`, which LLVM's GPU libc forwards to the host.
+//! Kernels using `std` on the device (NVPTX and Intel SPIR-V): `Vec`, `HashMap`,
+//! `String`/`format!`, `Box<dyn Fn>`, `Instant` (NVPTX only), and `println!`, which LLVM's GPU libc
+//! forwards to the host.
 #![feature(gpu_offload)]
 #![allow(internal_features)]
-#![cfg_attr(target_arch = "nvptx64", feature(stdarch_nvptx, abi_gpu_kernel, restricted_std))]
+#![cfg_attr(any(target_arch = "nvptx64", target_arch = "spirv"), feature(abi_gpu_kernel, gpu_intrinsics, restricted_std))]
 
+#[cfg(any(target_arch = "nvptx64", target_arch = "spirv"))]
+use core::gpu::{Dim::X, block_id, num_threads, thread_id};
+
+/// Nanoseconds since some fixed point. LLVM's GPU libc has no clock on SPIR-V yet.
 #[cfg(target_arch = "nvptx64")]
-use core::arch::nvptx::{_block_idx_x as block_idx_x, _thread_idx_x as thread_idx_x};
+fn now_ns() -> Option<std::time::Instant> {
+    Some(std::time::Instant::now())
+}
+#[cfg(not(target_arch = "nvptx64"))]
+fn now_ns() -> Option<std::time::Instant> {
+    None
+}
 
 const N: usize = 256;
 const BLOCK: u32 = 64;
@@ -15,13 +26,12 @@ const BLOCK: u32 = 64;
 #[core::offload::offload_kernel]
 fn std_kernel(sums: *mut u64, lens: *mut u64, nanos: *mut u64) {
     use std::collections::HashMap;
-    use std::time::Instant;
     unsafe {
-        let i = (thread_idx_x() as u32 + block_idx_x() as u32 * BLOCK) as usize;
+        let i = (block_id(X) * num_threads(X) + thread_id(X)) as usize;
         if i >= N {
             return;
         }
-        let start = Instant::now();
+        let start = now_ns();
 
         // Vec + iterators (device malloc).
         let squares: Vec<u64> = (0..=i as u64).map(|k| k * k).collect();
@@ -39,7 +49,7 @@ fn std_kernel(sums: *mut u64, lens: *mut u64, nanos: *mut u64) {
 
         *sums.add(i) = scale(sum);
         *lens.add(i) = msg.len() as u64;
-        *nanos.add(i) = start.elapsed().as_nanos() as u64;
+        *nanos.add(i) = start.map_or(0, |s| s.elapsed().as_nanos() as u64);
 
         if i % 100 == 0 {
             println!("[gpu] {msg}");
@@ -50,7 +60,7 @@ fn std_kernel(sums: *mut u64, lens: *mut u64, nanos: *mut u64) {
     }
 }
 
-#[cfg(not(target_arch = "nvptx64"))]
+#[cfg(not(any(target_arch = "nvptx64", target_arch = "spirv")))]
 fn main() -> offload_rt::Result<()> {
     use offload_rt::{Device, NdRange, Queue, launch_sync};
 

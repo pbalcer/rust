@@ -760,7 +760,11 @@ impl<'ll, 'tcx> CodegenCx<'ll, 'tcx> {
     }
 
     pub(crate) fn create_used_variable_impl(&self, name: &'static CStr, values: &[Value<'ll>]) {
-        let array = self.const_array(self.type_ptr(), values);
+        // Values may live in other address spaces than the default one, e.g. functions on
+        // targets with a separate program address space.
+        let values: Vec<_> =
+            values.iter().map(|&v| self.const_pointercast(v, self.type_ptr())).collect();
+        let array = self.const_array(self.type_ptr(), &values);
 
         let g = llvm::add_global(self.llmod, self.val_ty(array), name);
         llvm::set_initializer(g, array);

@@ -9,7 +9,7 @@ cfg_select! {
         target_os = "fuchsia",
         all(target_family = "wasm", target_feature = "atomics"),
         target_os = "hermit",
-        target_os = "cuda",
+        gpu_libc,
         target_os = "motor",
         all(target_os = "wasi", target_env = "p3"),
     ) => {

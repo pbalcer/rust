@@ -1,5 +1,8 @@
-//! The global allocator on NVPTX, using LLVM's GPU libc. On NVPTX, libc's `malloc` and `free` are
-//! the CUDA driver's device allocator.
+//! The global allocator on GPUs, using LLVM's GPU libc. On NVPTX, libc's `malloc` and `free` are
+//! the CUDA driver's device allocator; elsewhere they are libc's GPU allocator, which gets memory
+//! from the host over RPC. On NVPTX, libc's `realloc` and `aligned_alloc` always fail and its
+//! `calloc` doesn't use the CUDA allocator, so only `malloc` and `free` are used there (alignments
+//! above the 16 bytes that CUDA's `malloc` guarantees are not supported).
 
 use super::{MIN_ALIGN, realloc_fallback};
 use crate::alloc::Layout;
@@ -30,7 +33,7 @@ pub unsafe fn alloc(layout: Layout) -> *mut u8 {
 
 #[inline]
 pub unsafe fn alloc_zeroed(layout: Layout) -> *mut u8 {
-    if layout.align() <= MIN_ALIGN && layout.align() <= layout.size() {
+    if !cfg!(target_arch = "nvptx64") && layout.align() <= MIN_ALIGN && layout.align() <= layout.size() {
         // SAFETY: plain libc call.
         unsafe { calloc(layout.size(), 1).cast() }
     } else {
@@ -54,7 +57,10 @@ pub unsafe fn dealloc(ptr: *mut u8, _layout: Layout) {
 pub unsafe fn realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
     // SAFETY: as for the `GlobalAlloc` method.
     unsafe {
-        if layout.align() <= MIN_ALIGN && layout.align() <= new_size {
+        if !cfg!(target_arch = "nvptx64")
+            && layout.align() <= MIN_ALIGN
+            && layout.align() <= new_size
+        {
             libc_realloc(ptr.cast(), new_size).cast()
         } else {
             realloc_fallback(ptr, layout, new_size)

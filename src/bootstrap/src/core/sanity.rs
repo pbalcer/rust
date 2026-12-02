@@ -37,6 +37,7 @@ pub struct Finder {
 const STAGE0_MISSING_TARGETS: &[&str] = &[
     "aarch64-unknown-serenity",
     "spirv64-unknown-unknown",
+    "spirv64-intel-unknown",
     // just a dummy comment so the list doesn't get onelined
 ];
 

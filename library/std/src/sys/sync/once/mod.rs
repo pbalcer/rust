@@ -10,7 +10,7 @@
 cfg_select! {
     any(
         all(target_os = "windows", not(target_vendor = "win7")),
-        target_os = "cuda",
+        gpu_libc,
         target_os = "linux",
         target_os = "android",
         all(target_family = "wasm", target_feature = "atomics"),
