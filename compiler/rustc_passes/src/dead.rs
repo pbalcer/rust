@@ -1109,7 +1109,16 @@ fn create_and_seed_worklist(tcx: TyCtxt<'_>) -> SeedWorklists {
 
     // Under `--test`, what `main` resolves to is the would-be entry point of a normal build,
     // so keep it live, unless a stripped user `#[rustc_main]` would have been the entry instead.
-    if tcx.sess.is_test_crate()
+    // Likewise in the device pass of `-Zoffload`, which compiles a (single-source) program as a
+    // library of kernels: its host code is only type-checked there.
+    let offload_device = tcx
+        .sess
+        .opts
+        .unstable_opts
+        .offload
+        .iter()
+        .any(|o| matches!(o, rustc_session::config::Offload::Device(_)));
+    if (tcx.sess.is_test_crate() || offload_device)
         && !tcx.sess.removed_rustc_main_attr.load(Ordering::Relaxed)
         && let Some(main_def) = tcx.resolutions(()).main_def
         && let Some(def_id) = main_def.opt_fn_def_id()

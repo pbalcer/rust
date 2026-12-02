@@ -2685,8 +2685,18 @@ impl<'ra, 'tcx> Resolver<'ra, 'tcx> {
 
     fn resolve_main(&mut self) {
         let any_exe = self.tcx.crate_types().contains(&CrateType::Executable);
+        // The device pass of `-Zoffload` compiles a program as a library of kernels; its `main`
+        // is still resolved so that the dead code lint treats the host code as used.
+        let offload_device = self
+            .tcx
+            .sess
+            .opts
+            .unstable_opts
+            .offload
+            .iter()
+            .any(|o| matches!(o, rustc_session::config::Offload::Device(_)));
         // Don't try to resolve main unless it's an executable
-        if !any_exe {
+        if !any_exe && !offload_device {
             return;
         }
 

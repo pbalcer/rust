@@ -21,14 +21,20 @@
 //! that tuple from the arguments, which are converted with [`Arg`], and passes it to the device as
 //! a single by-value argument, like SYCL passes kernel objects. The compiler checks that the host
 //! and device agree on its layout.
-#![feature(gpu_offload)]
+#![feature(gpu_offload, auto_traits, negative_impls, rustc_attrs, freeze)]
+#![cfg_attr(
+    any(target_arch = "nvptx64", target_arch = "spirv"),
+    feature(abi_gpu_kernel, gpu_intrinsics, restricted_std)
+)]
+#![allow(internal_features)]
 
 use std::collections::HashMap;
 use std::ffi::{CStr, c_void};
 use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
-use std::ops::{Deref, DerefMut};
+use std::marker::Freeze;
+use std::ops::{Deref, DerefMut, Index};
 use std::pin::Pin;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,12 +97,16 @@ mod ffi {
 
     pub const DEVICE_INFO_TYPE: u32 = 0;
     pub const DEVICE_INFO_PRODUCT_NAME: u32 = 3;
+    pub const DEVICE_INFO_SYSTEM_MEMORY_ACCESS: u32 = 46;
+    pub const SYSTEM_MEMORY_ACCESS_READ_WRITE: u32 = 1;
     pub const DEVICE_TYPE_HOST: u32 = 4;
     pub const ALLOC_TYPE_DEVICE: u32 = 1;
     pub const ALLOC_TYPE_MANAGED: u32 = 2;
     pub const SYMBOL_KIND_KERNEL: u32 = 0;
 
-    #[link(name = "LLVMOffload")]
+    // The runtime is also compiled for the device (so that single-source programs type-check
+    // there), where liboffload isn't linked.
+    #[cfg_attr(not(any(target_arch = "nvptx64", target_arch = "spirv")), link(name = "LLVMOffload"))]
     unsafe extern "C" {
         pub fn olInit(args: *const c_void) -> OlResult;
         pub fn olShutDown() -> OlResult;
@@ -310,6 +320,22 @@ impl Device {
     pub fn name(&self) -> &str {
         &self.0.name
     }
+
+    /// Whether kernels on this device can read and write the host's ordinary memory (system
+    /// allocations: the heap and stacks), e.g. through HMM or ATS on NVIDIA GPUs.
+    pub fn can_access_host_memory(&self) -> bool {
+        let mut flags = 0u32;
+        // SAFETY: plain liboffload call on a valid device handle.
+        let r = unsafe {
+            ffi::olGetDeviceInfo(
+                self.0.handle,
+                ffi::DEVICE_INFO_SYSTEM_MEMORY_ACCESS,
+                size_of::<u32>(),
+                (&raw mut flags).cast(),
+            )
+        };
+        r.is_null() && flags & ffi::SYSTEM_MEMORY_ACCESS_READ_WRITE != 0
+    }
 }
 
 impl DeviceImpl {
@@ -499,30 +525,60 @@ impl Queue {
         kernel: Kernel<P>,
         args: A,
     ) -> Result<Event> {
-        let dev = &self.device.0;
-        let k = dev.kernel(kernel.name())?;
-        let size = range.launch_size()?;
         let mut params = MaybeUninit::<P>::uninit();
         args.write(self, params.as_mut_ptr())?;
+        // SAFETY: `args.write` initialized the parameters; the caller upholds the rest.
+        unsafe { self.launch_raw(range, kernel.name(), params.as_mut_ptr().cast(), size_of::<P>()) }
+    }
+
+    /// Enqueues `kernel` with an already built parameter tuple.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Queue::launch`], and `params` must be valid on the device.
+    unsafe fn launch_params<const D: usize, P>(
+        &self,
+        range: NdRange<D>,
+        kernel: Kernel<P>,
+        params: P,
+    ) -> Result<Event> {
+        let mut params = MaybeUninit::new(params);
+        // SAFETY: forwarded to the caller; `params` is initialized.
+        unsafe { self.launch_raw(range, kernel.name(), params.as_mut_ptr().cast(), size_of::<P>()) }
+    }
+
+    /// # Safety
+    ///
+    /// `params` points to the kernel's parameter tuple of `size` bytes, valid on the device.
+    unsafe fn launch_raw<const D: usize>(
+        &self,
+        range: NdRange<D>,
+        name: &'static CStr,
+        params: *mut c_void,
+        size: usize,
+    ) -> Result<Event> {
+        let dev = &self.device.0;
+        let k = dev.kernel(name)?;
+        let launch_size = range.launch_size()?;
         // The parameter tuple is the kernel's only argument (none if it is empty).
-        let mut arg = params.as_mut_ptr().cast::<c_void>();
-        let arg_size = size_of::<P>();
-        let num_args = if arg_size == 0 { 0 } else { 1 };
+        let mut arg = params;
+        let num_args = if size == 0 { 0 } else { 1 };
         // SAFETY: liboffload copies the argument before returning.
         check(unsafe {
             ffi::olLaunchKernel(
                 self.handle,
                 dev.handle,
                 k,
-                &size,
+                &launch_size,
                 null(),
                 num_args,
                 &mut arg,
-                &arg_size,
+                &size,
             )
         })?;
         self.event()
     }
+
 
     /// Launches `kernel` like [`Queue::launch`] and waits for it.
     pub fn launch_sync<const D: usize, P, A: Args<P>>(
@@ -842,3 +898,316 @@ tuple_args!(P0 A0 0, P1 A1 1, P2 A2 2, P3 A3 3, P4 A4 4);
 tuple_args!(P0 A0 0, P1 A1 1, P2 A2 2, P3 A3 3, P4 A4 4, P5 A5 5);
 tuple_args!(P0 A0 0, P1 A1 1, P2 A2 2, P3 A3 3, P4 A4 4, P5 A5 5, P6 A6 6);
 tuple_args!(P0 A0 0, P1 A1 1, P2 A2 2, P3 A3 3, P4 A4 4, P5 A5 5, P6 A6 6, P7 A7 7);
+
+// Closure kernels.
+
+/// Values a kernel may receive: no references or pointers to host memory (and so no `Box`, `Vec`
+/// or `String` either). A closure is `DeviceSend` if everything it captures is, so closures passed
+/// to [`Scope::for_each`] must be `move` closures over scalars and the scope's handles.
+///
+/// # Safety
+///
+/// Implement it only for types whose values stay valid when copied to the device.
+pub unsafe auto trait DeviceSend {}
+
+impl<T: ?Sized> !DeviceSend for &T {}
+impl<T: ?Sized> !DeviceSend for &mut T {}
+impl<T: ?Sized> !DeviceSend for *const T {}
+impl<T: ?Sized> !DeviceSend for *mut T {}
+
+/// An invariant lifetime: the brand that ties handles to the [`Scope`] that made them.
+type Brand<'scope> = PhantomData<fn(&'scope ()) -> &'scope ()>;
+
+/// Launches closure kernels on one queue, and makes the handles they may capture. See
+/// [`Queue::scope`].
+///
+/// Handles ([`DeviceSlice`], [`HostShared`]) are checked against the scope's device when they are
+/// made, and are branded with the scope's lifetime: they cannot leave the scope, nor be sent to
+/// another thread, and there is at most one scope per thread, so a kernel only ever gets handles
+/// checked for its own device.
+pub struct Scope<'scope, 'env: 'scope> {
+    queue: &'env Queue,
+    _brand: Brand<'scope>,
+    _env: PhantomData<&'env mut &'env ()>,
+    // Not `Send` or `Sync`: another thread could otherwise make handles of this scope inside a
+    // scope of its own.
+    _not_send: PhantomData<*const ()>,
+}
+
+thread_local! {
+    static IN_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Queue {
+    /// Runs `f` with a [`Scope`] for launching closure kernels on this queue:
+    ///
+    /// ```ignore
+    /// queue.scope(|s| {
+    ///     let xs = s.view(&x)?;
+    ///     s.for_each_mut(&mut y, move |i, yi| *yi = a * xs[i] + *yi)
+    /// })?;
+    /// ```
+    ///
+    /// Launches in a scope don't block: they return an [`Event`], which may be waited on. The
+    /// scope itself waits for all of them before it returns (also if `f` fails or panics), and
+    /// only then releases the data the launches borrowed.
+    ///
+    /// Scopes cannot be nested: opening one while another one is open on the same thread fails.
+    pub fn scope<'env, R>(
+        &'env self,
+        f: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>) -> Result<R>,
+    ) -> Result<R> {
+        if IN_SCOPE.replace(true) {
+            return Err(error("offload scopes cannot be nested"));
+        }
+        // Waits for the queue and leaves the scope, also when unwinding.
+        struct Exit<'q>(&'q Queue);
+        impl Drop for Exit<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.wait();
+                IN_SCOPE.set(false);
+            }
+        }
+        let _exit = Exit(self);
+        let scope =
+            Scope { queue: self, _brand: PhantomData, _env: PhantomData, _not_send: PhantomData };
+        let result = f(&scope);
+        let waited = self.wait();
+        result.and_then(|r| waited.map(|()| r))
+    }
+}
+
+impl<'scope, 'env> Scope<'scope, 'env> {
+    /// A read-only view of the USM box `b` for kernel closures. Fails if `b` belongs to another
+    /// device than the scope's queue.
+    pub fn view<T, K: UsmKind>(&self, b: &'scope UsmBox<T, K>) -> Result<DeviceSlice<'scope, T>> {
+        b.check_queue(self.queue)?;
+        Ok(DeviceSlice { ptr: b.ptr, len: b.len, _borrow: PhantomData, _brand: PhantomData })
+    }
+
+    /// A handle through which [`Scope::for_each_mut`] launches write the USM box `b`; it borrows
+    /// `b` exclusively for the rest of the scope. Fails if `b` belongs to another device than the
+    /// scope's queue.
+    pub fn view_mut<T, K: UsmKind>(
+        &self,
+        b: &'scope mut UsmBox<T, K>,
+    ) -> Result<DeviceSliceMut<'scope, T>> {
+        b.check_queue(self.queue)?;
+        Ok(DeviceSliceMut { ptr: b.ptr, len: b.len, _borrow: PhantomData, _brand: PhantomData })
+    }
+
+    /// Waits for everything launched on the scope's queue so far.
+    pub fn wait(&self) -> Result<()> {
+        self.queue.wait()
+    }
+
+    /// Lets kernel closures read the host data `v` (on the heap or the stack) in place. Fails if
+    /// the device cannot access the host's memory ([`Device::can_access_host_memory`]). `v` must
+    /// not have interior mutability: device atomics on host memory may not be supported even
+    /// where loads and stores are.
+    pub fn share<T: ?Sized + Freeze>(&self, v: &'scope T) -> Result<HostShared<'scope, T>> {
+        if !self.queue.device.can_access_host_memory() {
+            return Err(error("the device cannot access host memory"));
+        }
+        Ok(HostShared { r: v, _brand: PhantomData })
+    }
+
+    /// Launches the `move` closure `f(i)` on the device for every `i` in `0..n`, after the work
+    /// launched before it, and returns without waiting.
+    ///
+    /// `f` may only capture values that are valid on the device ([`DeviceSend`]): scalars and the
+    /// scope's read-only handles, but no references or pointers to host memory. Its body is
+    /// compiled for the device, so the crate must also be compiled for it (single source), and
+    /// may use `std`.
+    pub fn for_each<F: Fn(usize) + DeviceSend>(&self, n: usize, f: F) -> Result<Event> {
+        // SAFETY: `f` only holds device-valid values whose memory is borrowed for the scope, which
+        // waits for the launch before it ends.
+        unsafe { self.queue.launch_params(range_for(n)?, for_each_kernel::<F>(), (f, n)) }
+    }
+
+    /// Launches the `move` closure `f(i, &mut s[i])` on the device for every element of `s`, after
+    /// the work launched before it, and returns without waiting. Each work-item gets exclusive
+    /// access to its element. See [`Scope::for_each`] for what `f` may capture.
+    pub fn for_each_mut<T, F: Fn(usize, &mut T) + DeviceSend>(
+        &self,
+        s: DeviceSliceMut<'scope, T>,
+        f: F,
+    ) -> Result<Event> {
+        let params = (f, s.ptr, s.len);
+        // SAFETY: `s` borrows its memory exclusively for the scope, which waits for the launch;
+        // launches on the queue run in order, and every work-item only accesses its own element.
+        unsafe { self.queue.launch_params(range_for(s.len)?, for_each_mut_kernel::<T, F>(), params) }
+    }
+}
+
+/// A read-only view of USM memory, which kernel closures may capture (see [`Scope::view`]).
+pub struct DeviceSlice<'scope, T> {
+    ptr: *const T,
+    len: usize,
+    _borrow: PhantomData<&'scope [T]>,
+    _brand: Brand<'scope>,
+}
+
+impl<T> Clone for DeviceSlice<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for DeviceSlice<'_, T> {}
+
+// SAFETY: made by `Scope::view`, which checked that the memory belongs to the scope's device; the
+// brand keeps the view in that scope.
+unsafe impl<T: DeviceSend> DeviceSend for DeviceSlice<'_, T> {}
+
+impl<T> DeviceSlice<'_, T> {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn get(&self, i: usize) -> Option<&T> {
+        // SAFETY: in bounds of the USM allocation the view borrows.
+        (i < self.len).then(|| unsafe { &*self.ptr.add(i) })
+    }
+}
+
+impl<T> Index<usize> for DeviceSlice<'_, T> {
+    type Output = T;
+
+    fn index(&self, i: usize) -> &T {
+        self.get(i).expect("DeviceSlice index out of bounds")
+    }
+}
+
+/// The target of [`Scope::for_each_mut`] launches (see [`Scope::view_mut`]). It is not
+/// [`DeviceSend`], so closures cannot capture it: only `for_each_mut` writes through it, one element
+/// per work-item.
+pub struct DeviceSliceMut<'scope, T> {
+    ptr: *mut T,
+    len: usize,
+    _borrow: PhantomData<&'scope mut [T]>,
+    _brand: Brand<'scope>,
+}
+
+impl<T> Clone for DeviceSliceMut<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for DeviceSliceMut<'_, T> {}
+
+impl<T> DeviceSliceMut<'_, T> {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// Host data that kernel closures may read in place (see [`Scope::share`]).
+pub struct HostShared<'scope, T: ?Sized> {
+    r: &'scope T,
+    _brand: Brand<'scope>,
+}
+
+impl<T: ?Sized> Clone for HostShared<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T: ?Sized> Copy for HostShared<'_, T> {}
+
+// SAFETY: made by `Scope::share`, which checked that the scope's device can access host memory;
+// the brand keeps the handle in that scope, and `T: Freeze` rules out writes through it.
+unsafe impl<T: ?Sized + Freeze> DeviceSend for HostShared<'_, T> {}
+
+impl<T: ?Sized> Deref for HostShared<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.r
+    }
+}
+
+/// 1-D launch of at least `n` work-items, in work-groups of 256.
+fn range_for(n: usize) -> Result<NdRange<1>> {
+    const GROUP: usize = 256;
+    let global = n.max(1).div_ceil(GROUP) * GROUP;
+    let global = u32::try_from(global).map_err(|_| error("too many work-items for one launch"))?;
+    Ok(NdRange::new([global], [GROUP as u32]))
+}
+
+// The generic kernels behind `Scope::for_each` and `Scope::for_each_mut`, written out like
+// `#[offload_kernel]` expands them: the device kernel takes the parameters as one tuple, and the
+// host has a stub of the same name that `kernel_of` refers to. The compiler instantiates them for
+// each closure type the program launches.
+
+// Handles of the kernels, for the host. The runtime's host code is also compiled for the device
+// (where it never runs), and there the kernels are the device functions `kernel_of` doesn't take.
+fn for_each_kernel<F: Fn(usize)>() -> Kernel<(F, usize)> {
+    #[cfg(not(any(target_arch = "nvptx64", target_arch = "spirv")))]
+    return kernel_of(for_each::<F>);
+    #[cfg(any(target_arch = "nvptx64", target_arch = "spirv"))]
+    unreachable!("kernels are launched from the host")
+}
+
+fn for_each_mut_kernel<T, F: Fn(usize, &mut T)>() -> Kernel<(F, *mut T, usize)> {
+    #[cfg(not(any(target_arch = "nvptx64", target_arch = "spirv")))]
+    return kernel_of(for_each_mut::<T, F>);
+    #[cfg(any(target_arch = "nvptx64", target_arch = "spirv"))]
+    unreachable!("kernels are launched from the host")
+}
+
+#[cfg(any(target_arch = "nvptx64", target_arch = "spirv"))]
+fn global_id() -> usize {
+    use core::gpu::{Dim::X, block_id, num_threads, thread_id};
+    block_id(X) as usize * num_threads(X) as usize + thread_id(X) as usize
+}
+
+#[doc(hidden)]
+#[cfg(any(target_arch = "nvptx64", target_arch = "spirv"))]
+#[rustc_offload_kernel]
+#[allow(improper_ctypes_definitions, improper_gpu_kernel_arg)]
+pub unsafe extern "gpu-kernel" fn for_each<F: Fn(usize)>(offload_args: (F, usize)) {
+    let (f, n) = offload_args;
+    let i = global_id();
+    if i < n {
+        f(i);
+    }
+}
+
+#[doc(hidden)]
+#[cfg(not(any(target_arch = "nvptx64", target_arch = "spirv")))]
+#[rustc_offload_kernel]
+#[inline(never)]
+pub fn for_each<F: Fn(usize)>(_: F, _: usize) {
+    unimplemented!()
+}
+
+#[doc(hidden)]
+#[cfg(any(target_arch = "nvptx64", target_arch = "spirv"))]
+#[rustc_offload_kernel]
+#[allow(improper_ctypes_definitions, improper_gpu_kernel_arg)]
+pub unsafe extern "gpu-kernel" fn for_each_mut<T, F: Fn(usize, &mut T)>(
+    offload_args: (F, *mut T, usize),
+) {
+    let (f, ptr, n) = offload_args;
+    let i = global_id();
+    if i < n {
+        // SAFETY: `i` is in bounds, and no other work-item accesses element `i`.
+        f(i, unsafe { &mut *ptr.add(i) });
+    }
+}
+
+#[doc(hidden)]
+#[cfg(not(any(target_arch = "nvptx64", target_arch = "spirv")))]
+#[rustc_offload_kernel]
+#[inline(never)]
+pub fn for_each_mut<T, F: Fn(usize, &mut T)>(_: F, _: *mut T, _: usize) {
+    unimplemented!()
+}

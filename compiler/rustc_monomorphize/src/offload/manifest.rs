@@ -196,16 +196,11 @@ impl<'a, 'tcx> OffloadManifestDecoder<'a, 'tcx> {
     fn build_def_path_map(tcx: TyCtxt<'tcx>) -> FxHashMap<(Symbol, String), DefId> {
         let mut map: FxHashMap<(Symbol, String), DefId> = FxHashMap::default();
 
+        // All local definitions, not only items: kernel instances may be generic over closure
+        // types, which are named by the path of the closure (e.g. `main::{closure#0}`).
         let local_crate_name = tcx.crate_name(LOCAL_CRATE);
-        let krate_items = tcx.hir_crate_items(());
-        let local_def_ids = krate_items
-            .free_items()
-            .map(|id| id.owner_id.to_def_id())
-            .chain(krate_items.trait_items().map(|id| id.owner_id.to_def_id()))
-            .chain(krate_items.impl_items().map(|id| id.owner_id.to_def_id()))
-            .chain(krate_items.foreign_items().map(|id| id.owner_id.to_def_id()));
-        for item_id in local_def_ids {
-            let def_id = item_id;
+        for local_def_id in tcx.iter_local_def_id() {
+            let def_id = local_def_id.to_def_id();
             let def_path = tcx.def_path(def_id);
             map.insert((local_crate_name, def_path.to_string_no_crate_verbose()), def_id);
         }
