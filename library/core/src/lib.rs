@@ -231,6 +231,9 @@ pub mod autodiff {
 #[unstable(feature = "gpu_offload", issue = "131513")]
 #[doc = include_str!("../../core/src/offload.md")]
 pub mod offload;
+#[cfg(any(target_arch = "nvptx64", target_arch = "spirv"))]
+#[unstable(feature = "gpu_intrinsics", issue = "none")]
+pub mod gpu;
 
 #[unstable(feature = "contracts", issue = "128044")]
 pub mod contracts;

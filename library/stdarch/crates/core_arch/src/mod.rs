@@ -282,6 +282,16 @@ pub mod arch {
         pub use crate::core_arch::nvptx::*;
     }
 
+    /// Platform-specific intrinsics for the `SPIR-V` platform.
+    ///
+    /// See the [module documentation](../index.html) for more details.
+    #[cfg(any(target_arch = "spirv", doc))]
+    #[doc(cfg(target_arch = "spirv"))]
+    #[unstable(feature = "stdarch_spirv", issue = "none")]
+    pub mod spirv {
+        pub use crate::core_arch::spirv::*;
+    }
+
     /// Platform-specific intrinsics for the `amdgpu` platform.
     ///
     /// See the [module documentation](../index.html) for more details.
@@ -385,6 +395,10 @@ mod nvptx;
 #[cfg(any(target_arch = "amdgpu", doc))]
 #[doc(cfg(target_arch = "amdgpu"))]
 mod amdgpu;
+
+#[cfg(any(target_arch = "spirv", doc))]
+#[doc(cfg(target_arch = "spirv"))]
+mod spirv;
 
 #[cfg(any(target_arch = "loongarch32", doc))]
 #[doc(cfg(target_arch = "loongarch32"))]
